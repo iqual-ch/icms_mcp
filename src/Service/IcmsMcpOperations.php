@@ -986,7 +986,10 @@ final class IcmsMcpOperations {
       $this->normalizeFieldValue($node->getFieldDefinition($source_key_field), $idempotence_key),
     );
     if ($paragraphs && $paragraph_storage !== NULL) {
-      $sorted = $this->sortParagraphsBySequence($paragraphs);
+      $sorted = self::closeOpenSpacingEdges(
+        $this->sortParagraphsBySequence($paragraphs),
+        fn (string $bundle): ?array => $this->catalogBuilder->optionDefinitionsForBundle($bundle),
+      );
       $paragraph_langcode = $node->language()->getId();
       foreach ($sorted as $index => $para) {
         $entity = $this->createParagraphFromSpec(
@@ -1011,6 +1014,7 @@ final class IcmsMcpOperations {
           'sequence' => (int) ($para['sequence'] ?? $index),
           'id' => (int) $entity->id(),
           'revision_id' => (int) $entity->getRevisionId(),
+          ...(isset($para['spacingAdjusted']) ? ['spacingAdjusted' => $para['spacingAdjusted']] : []),
           // What the paragraph actually holds, per child field: lets the
           // migrator name a child the target dropped instead of losing the
           // whole translation over an unexplained count mismatch.
@@ -2676,7 +2680,11 @@ final class IcmsMcpOperations {
     $langcode = $translation->language()->getId();
     $created = [];
     $child_paragraph_count = 0;
-    foreach ($this->sortParagraphsBySequence($paragraph_specs) as $para) {
+    $detached_specs = self::closeOpenSpacingEdges(
+      $this->sortParagraphsBySequence($paragraph_specs),
+      fn (string $bundle): ?array => $this->catalogBuilder->optionDefinitionsForBundle($bundle),
+    );
+    foreach ($detached_specs as $para) {
       // Born in the translation's language, nested children included.
       $entity = $this->createParagraphFromSpec(
         [
@@ -4205,6 +4213,67 @@ final class IcmsMcpOperations {
   /**
    * Stable sort paragraphs by their 'sequence' key (missing → 0).
    */
+  /**
+   * Bottom spacing for a paragraph whose lower edge is left open.
+   *
+   * `spacingBottom: none` reads fine when the next paragraph brings its own
+   * top spacing. It does not when nothing follows (the last paragraph of the
+   * page) or when the paragraph has a background colour the next one does
+   * not share: the text then touches the edge of its coloured band. Those
+   * paragraphs get the option's default, or `small`, when the bundle accepts
+   * it. Every other value, and a band continued by the same colour, is left
+   * as it is.
+   *
+   * @param array $paragraphs
+   *   Paragraph specs in page order (`type`, `options`).
+   * @param callable $definitions
+   *   `fn (string $bundle): ?array` — the bundle's option definitions.
+   *
+   * @return array
+   *   The specs, with `options.spacingBottom` closed where needed and the
+   *   change listed in `spacingAdjusted`.
+   */
+  public static function closeOpenSpacingEdges(array $paragraphs, callable $definitions): array {
+    $paragraphs = array_values($paragraphs);
+    $color = static function (array $spec): string {
+      $value = mb_strtolower(trim((string) (($spec['options'] ?? [])['colorScheme'] ?? '')));
+      return $value === '' ? 'none' : $value;
+    };
+    foreach ($paragraphs as $index => $spec) {
+      $options = is_array($spec['options'] ?? NULL) ? $spec['options'] : [];
+      if (mb_strtolower((string) ($options['spacingBottom'] ?? '')) !== 'none') {
+        continue;
+      }
+      $next = $paragraphs[$index + 1] ?? NULL;
+      $own = $color($spec);
+      $open = $next === NULL || ($own !== 'none' && $color($next) !== $own);
+      if (!$open) {
+        continue;
+      }
+      $definition = ($definitions(self::bareBundle((string) ($spec['type'] ?? ''))) ?? [])['spacingBottom'] ?? NULL;
+      $accepted = array_map(static fn ($value): string => mb_strtolower((string) $value), $definition['values'] ?? []);
+      $default = mb_strtolower((string) ($definition['default'] ?? ''));
+      $value = $default !== '' && $default !== 'none' && in_array($default, $accepted, TRUE)
+        ? $default
+        : (in_array('small', $accepted, TRUE) ? 'small' : '');
+      if ($value === '') {
+        continue;
+      }
+      $paragraphs[$index]['options'] = ['spacingBottom' => $value] + $options;
+      $paragraphs[$index]['spacingAdjusted'] = [
+        'spacingBottom' => ['from' => 'none', 'to' => $value, 'reason' => $next === NULL ? 'last' : 'colour-band-ends'],
+      ];
+    }
+    return $paragraphs;
+  }
+
+  /**
+   * A paragraph bundle without a JSON:API prefix (`paragraph--x` → `x`).
+   */
+  private static function bareBundle(string $type): string {
+    return str_contains($type, '--') ? substr($type, strpos($type, '--') + 2) : $type;
+  }
+
   protected function sortParagraphsBySequence(array $paragraphs): array {
     $indexed = [];
     foreach ($paragraphs as $i => $p) {

@@ -320,6 +320,12 @@ looked at, and use previews on a preview environment, not on production.
 
 - **Validation runs on every import.** `import_pivot` calls `validate_pivot`
   first and refuses to write a contract with any issues.
+- **Open edges get bottom spacing.** A layout paragraph with `spacingBottom: none`
+  gets the option's default (or `small`, when the bundle accepts it) when it is the
+  last paragraph of the page, or when it has a `colorScheme` the next paragraph does
+  not share (its coloured band ends there). A band continued by the same colour and
+  any other value are left alone. The change is reported as
+  `paragraphs[].spacingAdjusted`.
 - **HITL gate.** If `metadata.review_decision == "review_required"`, the
   import returns `status: pending_review` unless the caller passes
   `approve: true`. `review_decision == "blocked"` always refuses.
