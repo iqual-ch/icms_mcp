@@ -29,7 +29,7 @@ Tools (`src/Plugin/mcp_server/Tool/`), advertised under their tool id:
 (every media resolved, translations included), which the migrator's post-import link pass
 consumes. `fileUrl` is root-relative (`/sites/default/files/…`) so rewritten links keep
 working when the site changes host. A media descriptor's `caption` is written into the
-media's `field_caption` when the media type has one and the media has no caption yet. Remote files are stored under the source's own path when it is under a
+media's `field_caption` when the media type has one and the media has no caption yet. Its `terms` (`[{uuid?, name}]`, the source media's categories) tag every empty taxonomy reference field of the media type with the terms that exist in that field's vocabularies, matched by uuid, then by name; a term is never created there. Remote files are stored under the source's own path when it is under a
 Drupal files directory (`public://2023-07/Report.pdf`), else under
 `public://icms_mcp/<sha256>.<ext>` (a media route's extension comes from the
 response), and reused by source URL on re-runs. `pivot.target.linkedDocuments
