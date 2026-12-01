@@ -29,7 +29,7 @@ Tools (`src/Plugin/mcp_server/Tool/`), advertised under their tool id:
 (every media resolved, translations included), which the migrator's post-import link pass
 consumes. `fileUrl` is root-relative (`/sites/default/files/…`) so rewritten links keep
 working when the site changes host. A media descriptor's `caption` is written into the
-media's `field_caption` when the media type has one and the media has no caption yet. Remote files are stored under the source's own path when it is under a
+media's `field_caption` when the media type has one and the media has no caption yet. Its `terms` (`[{uuid?, name}]`, the source media's categories) tag every empty taxonomy reference field of the media type with the terms that exist in that field's vocabularies, matched by uuid, then by name; a term is never created there. Remote files are stored under the source's own path when it is under a
 Drupal files directory (`public://2023-07/Report.pdf`), else under
 `public://icms_mcp/<sha256>.<ext>` (a media route's extension comes from the
 response), and reused by source URL on re-runs. `pivot.target.linkedDocuments
@@ -99,6 +99,10 @@ text, and the text is also added to the import's `warnings`.
 The post-import passes follow the same trees: on a flagged node `rewrite_node_links`
 also rewrites each translation's own sections, and an `update_node_references`
 update with a `langcode` walks its `path` through that translation's own list.
+
+A list field's definition carries its stored values (`allowedValues`), as the project
+configured them: a client writes one of these or the save fails (a listing type a
+project added, such as `latest`, is only known from here).
 
 The catalog manifest lists the published items of the paragraphs library
 (`libraryItems`: id, uuid, label, the component each holds and that component's

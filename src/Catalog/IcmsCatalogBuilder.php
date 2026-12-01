@@ -626,6 +626,15 @@ final class IcmsCatalogBuilder {
     if ($allowedFormats) {
       $data['allowedFormats'] = array_values($allowedFormats);
     }
+    // A list field's stored values (`all`, `latest`, …): a client writes one
+    // of these or the save fails. A project may add values the base install
+    // lacks, so the client reads them here instead of assuming.
+    if (str_starts_with((string) $definition->getType(), 'list_')) {
+      $allowedValues = $definition->getFieldStorageDefinition()->getSetting('allowed_values') ?? [];
+      if (is_array($allowedValues) && $allowedValues) {
+        $data['allowedValues'] = array_map('strval', array_keys($allowedValues));
+      }
+    }
     $propertyMaxLengths = $this->propertyMaxLengths($definition);
     if ($propertyMaxLengths) {
       $data['propertyMaxLengths'] = $propertyMaxLengths;

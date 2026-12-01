@@ -3317,6 +3317,7 @@ final class IcmsMcpOperations {
       ]);
       $media->set($source_field, $source_type === 'link' ? ['uri' => $url] : $url);
       $this->applyMediaCaption($media, $value);
+      $this->applyMediaTerms($media, $value);
       $this->validateAndSaveMedia($media);
       $this->reportMedia($url, (int) $media->id(), $bundle, NULL);
       return (int) $media->id();
@@ -3361,6 +3362,7 @@ final class IcmsMcpOperations {
     }
     $media->set($source_field, $field_value);
     $this->applyMediaCaption($media, $value);
+    $this->applyMediaTerms($media, $value);
     $this->validateAndSaveMedia($media);
     $this->reportMedia($url, (int) $media->id(), $bundle, $file);
     return (int) $media->id();
@@ -3399,16 +3401,104 @@ final class IcmsMcpOperations {
   }
 
   /**
-   * Caption a media the import reuses, when it has no caption yet.
+   * Caption and tag a media the import reuses, where it has neither yet.
    */
   protected function captionExistingMedia(int $media_id, array $value): void {
-    if (trim((string) ($value['caption'] ?? '')) === '') {
+    if (trim((string) ($value['caption'] ?? '')) === '' && empty($value['terms'])) {
       return;
     }
     $media = $this->entityTypeManager->getStorage('media')->load($media_id);
-    if ($media instanceof \Drupal\media\MediaInterface && $this->applyMediaCaption($media, $value)) {
+    if (!$media instanceof \Drupal\media\MediaInterface) {
+      return;
+    }
+    $captioned = $this->applyMediaCaption($media, $value);
+    $tagged = $this->applyMediaTerms($media, $value);
+    if ($captioned || $tagged) {
       $this->validateAndSaveMedia($media);
     }
+  }
+
+  /**
+   * Tag a media with the source media's terms (`terms: [{uuid?, name}]`).
+   *
+   * Every taxonomy reference field of the media type gets the terms that
+   * exist in its own vocabularies, matched by uuid (an imported vocabulary
+   * keeps the source's) and then by name. A term is never created here: a
+   * vocabulary the migration skipped leaves the media untagged. A field
+   * that already holds terms is left alone (a reused media keeps its tags).
+   *
+   * @return bool
+   *   Whether a field was set.
+   */
+  protected function applyMediaTerms(\Drupal\media\MediaInterface $media, array $value): bool {
+    $wanted = array_values(array_filter($value['terms'] ?? [], 'is_array'));
+    if (!$wanted || !$this->entityTypeManager->hasDefinition('taxonomy_term')) {
+      return FALSE;
+    }
+    $storage = $this->entityTypeManager->getStorage('taxonomy_term');
+    $set = FALSE;
+    foreach ($media->getFieldDefinitions() as $name => $definition) {
+      if ($definition->getType() !== 'entity_reference'
+        || $definition->getSetting('target_type') !== 'taxonomy_term'
+        || !$media->get($name)->isEmpty()) {
+        continue;
+      }
+      $vocabularies = array_keys(($definition->getSetting('handler_settings') ?? [])['target_bundles'] ?? []);
+      if (!$vocabularies) {
+        continue;
+      }
+      $uuids = array_filter(array_map(static fn(array $term): string => (string) ($term['uuid'] ?? ''), $wanted));
+      $names = array_filter(array_map(static fn(array $term): string => trim((string) ($term['name'] ?? '')), $wanted));
+      $available = [];
+      foreach (['uuid' => $uuids, 'name' => $names] as $property => $values) {
+        if (!$values) {
+          continue;
+        }
+        $ids = $storage->getQuery()->accessCheck(FALSE)
+          ->condition('vid', $vocabularies, 'IN')
+          ->condition($property, array_values($values), 'IN')
+          ->execute();
+        foreach ($storage->loadMultiple($ids) as $term) {
+          $available[(int) $term->id()] = ['tid' => (int) $term->id(), 'uuid' => $term->uuid(), 'name' => (string) $term->label()];
+        }
+      }
+      $tids = self::matchTerms($wanted, array_values($available));
+      $cardinality = $definition->getFieldStorageDefinition()->getCardinality();
+      if ($cardinality > 0) {
+        $tids = array_slice($tids, 0, $cardinality);
+      }
+      if ($tids) {
+        $media->set($name, array_map(static fn(int $tid): array => ['target_id' => $tid], $tids));
+        $set = TRUE;
+      }
+    }
+    return $set;
+  }
+
+  /**
+   * The ids of the available terms the wanted ones are, in wanted order:
+   * by uuid first, else by name (case-insensitive). Each term once.
+   *
+   * @param array $wanted
+   *   `[{uuid?, name?}]` from the source media.
+   * @param array $available
+   *   `[{tid, uuid, name}]` of the target's terms in the field's vocabularies.
+   */
+  public static function matchTerms(array $wanted, array $available): array {
+    $by_uuid = [];
+    $by_name = [];
+    foreach ($available as $term) {
+      $by_uuid[(string) $term['uuid']] = (int) $term['tid'];
+      $by_name[mb_strtolower(trim((string) $term['name']))] ??= (int) $term['tid'];
+    }
+    $tids = [];
+    foreach ($wanted as $term) {
+      $tid = $by_uuid[(string) ($term['uuid'] ?? '')] ?? $by_name[mb_strtolower(trim((string) ($term['name'] ?? '')))] ?? NULL;
+      if ($tid !== NULL && !in_array($tid, $tids, TRUE)) {
+        $tids[] = $tid;
+      }
+    }
+    return $tids;
   }
 
   /**
