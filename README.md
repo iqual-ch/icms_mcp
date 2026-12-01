@@ -100,6 +100,10 @@ The post-import passes follow the same trees: on a flagged node `rewrite_node_li
 also rewrites each translation's own sections, and an `update_node_references`
 update with a `langcode` walks its `path` through that translation's own list.
 
+A list field's definition carries its stored values (`allowedValues`), as the project
+configured them: a client writes one of these or the save fails (a listing type a
+project added, such as `latest`, is only known from here).
+
 The catalog manifest lists the published items of the paragraphs library
 (`libraryItems`: id, uuid, label, the component each holds and that component's
 title per language). A migration links a source section to the item holding the
