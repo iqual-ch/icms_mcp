@@ -42,11 +42,11 @@ final class ShowcaseBuilderTest extends UnitTestCase {
   }
 
   /**
-   * A layout is not matched on colour or spacing.
+   * Every colour and spacing is shown too, after the layout values.
    *
    * @covers ::sections
    */
-  public function testColourGetsOneSectionAndSpacingNone(): void {
+  public function testColoursAndSpacingsFollowTheLayoutValues(): void {
     $sections = ShowcaseBuilder::sections([
       'colorScheme' => ['type' => 'radios', 'default' => 'none', 'values' => ['accent', 'dark', 'none'], 'label' => 'Color', 'displayAs' => 'colors'],
       'spacingTop' => ['type' => 'radios', 'default' => 'small', 'values' => ['large', 'none', 'small'], 'group' => 'Spacing'],
@@ -58,6 +58,9 @@ final class ShowcaseBuilderTest extends UnitTestCase {
         ['label' => 'Default', 'options' => []],
         ['label' => 'Width: narrow', 'options' => ['width' => 'narrow']],
         ['label' => 'Color: accent', 'options' => ['colorScheme' => 'accent']],
+        ['label' => 'Color: dark', 'options' => ['colorScheme' => 'dark']],
+        ['label' => 'spacingTop: large', 'options' => ['spacingTop' => 'large']],
+        ['label' => 'spacingTop: none', 'options' => ['spacingTop' => 'none']],
       ],
       $sections,
     );
