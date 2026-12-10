@@ -392,8 +392,13 @@ final class ShowcaseBuilder {
           str_contains($name, 'anchor') => self::slug($title),
           str_contains($name, 'title') => $depth === 0 && $pretitled ? 'A title of ordinary length' : $title,
           str_contains($name, 'name') => $title,
-          $definition->isRequired() => 'Sample ' . mb_strtolower((string) $definition->getLabel()),
-          default => NULL,
+          str_contains($name, 'question') => 'What does question ' . ($index + 1) . ' look like?',
+          str_contains($name, 'email') => 'sample@example.com',
+          str_contains($name, 'phone') => '+41 44 000 00 0' . ($index % 10),
+          // Any other text is filled too: an empty question, position or
+          // quote leaves a hole no real page has.
+          $definition->getType() === 'string_long' => 'Sample text that stands in for real content.',
+          default => 'Sample ' . mb_strtolower((string) $definition->getLabel()),
         };
 
       case 'text':
