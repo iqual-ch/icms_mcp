@@ -320,9 +320,10 @@ sample text and three sample images drawn on the spot, so it builds on an
 environment that reaches no other host. A field that takes documents or icons
 gets three small PDFs or SVG icons, made the same way.
 
-A layout that lists or references content shows nothing on an empty site.
-Every content type with fewer than three published nodes therefore gets three
-sample nodes (`--no-samples` skips this).
+A layout that lists or references content shows nothing without content it
+can list. Every content type therefore gets three published sample nodes, also
+where the site has content of its own: an event that is over is not listed
+(`--no-samples` skips this).
 
 Everything is marked and safe to remove: pages and sample nodes carry a source
 key under `https://icms-showcase.invalid/`, which no migrated page can have;

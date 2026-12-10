@@ -116,8 +116,8 @@ final class ShowcaseBuilder {
    *
    * @param array $options
    *   - `bundles` (string[]): only these layout bundles (default: all);
-   *   - `samples` (bool): create sample nodes for content types that have
-   *     fewer than three published nodes (default TRUE);
+   *   - `samples` (bool): create three published sample nodes per content
+   *     type (default TRUE);
    *   - `force` (bool): rewrite pages whose content did not change;
    *   - `menu` (string): menu for a root link that does not exist yet.
    */
@@ -553,7 +553,11 @@ final class ShowcaseBuilder {
   }
 
   /**
-   * Sample nodes for content types that have too few to fill a listing.
+   * Three published sample nodes per content type, to fill the listings.
+   *
+   * Also where the site has content of its own: that content may be of a kind
+   * a listing leaves out (an event that is over), and then the layout would
+   * show nothing.
    */
   private function sampleNodes(string $langcode, string $layoutsField, bool $force): array {
     $created = [];
@@ -561,11 +565,6 @@ final class ShowcaseBuilder {
     foreach ($this->bundleInfo->getBundleInfo('node') as $bundle => $info) {
       $definitions = $this->fieldManager->getFieldDefinitions('node', (string) $bundle);
       if (!isset($definitions[$key])) {
-        continue;
-      }
-      $query = $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(FALSE)->condition('type', $bundle)->condition('status', 1);
-      $query->condition($query->orConditionGroup()->notExists($key)->condition($key, self::keyPrefix() . '%', 'NOT LIKE'));
-      if ((int) $query->count()->execute() >= self::SAMPLE_COUNT) {
         continue;
       }
       for ($i = 0; $i < self::SAMPLE_COUNT; $i++) {
