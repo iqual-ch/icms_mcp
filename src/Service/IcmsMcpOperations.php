@@ -42,13 +42,13 @@ final class IcmsMcpOperations {
    * Default field name on icms_page that stores the agent idempotence_key.
    * Override via state('icms_mcp.source_key_field').
    */
-  protected const DEFAULT_SOURCE_KEY_FIELD = 'field_icms_source_key';
+  public const DEFAULT_SOURCE_KEY_FIELD = 'field_icms_source_key';
 
   /**
    * Default entity_reference_revisions field that holds layout paragraphs.
    * Override via state('icms_mcp.layouts_field').
    */
-  protected const DEFAULT_LAYOUTS_FIELD = 'field_icms_paragraphs';
+  public const DEFAULT_LAYOUTS_FIELD = 'field_icms_paragraphs';
 
   /**
    * ICMS node base field (ICMS-768, unreleased): TRUE when each translation owns its paragraphs.
@@ -529,6 +529,10 @@ final class IcmsMcpOperations {
         continue;
       }
       $needle = is_bool($value) ? ($value ? 'true' : 'false') : mb_strtolower((string) $value);
+      // blökkli stores a checkbox as "1" or "0".
+      if (($definitions[$name]['type'] ?? '') === 'checkbox' && in_array($needle, ['1', '0'], TRUE)) {
+        $needle = $needle === '1' ? 'true' : 'false';
+      }
       $accepted = array_map(
         static fn ($candidate): string => is_bool($candidate) ? ($candidate ? 'true' : 'false') : mb_strtolower((string) $candidate),
         $allowed,

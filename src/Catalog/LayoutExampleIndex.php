@@ -49,6 +49,14 @@ final class LayoutExampleIndex {
   }
 
   /**
+   * The declared showcase root page, when it resolves to a node.
+   */
+  public function rootNode(): ?NodeInterface {
+    $setting = trim((string) ($this->configFactory->get('icms_mcp.catalog_examples')->get('root') ?? ''));
+    return $setting === '' ? NULL : $this->loadRoot($setting);
+  }
+
+  /**
    * Build the index.
    *
    * @param string $layoutsField

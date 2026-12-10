@@ -38,6 +38,21 @@ services:
       - '@?file_url_generator'
       - '@?module_handler'
 
+  icms_mcp.showcase_builder:
+    class: Drupal\icms_mcp\Showcase\ShowcaseBuilder
+    arguments:
+      - '@entity_type.manager'
+      - '@entity_type.bundle.info'
+      - '@entity_field.manager'
+      - '@config.factory'
+      - '@state'
+      - '@file_system'
+      - '@language_manager'
+      - '@icms_mcp.operations'
+      - '@icms_mcp.catalog_builder'
+      - '@icms_mcp.layout_example_index'
+      - '@?plugin.manager.menu.link'
+
   icms_mcp.mcp_server_auth_route_subscriber:
     class: Drupal\icms_mcp\Routing\McpServerAuthRouteSubscriber
     tags:
