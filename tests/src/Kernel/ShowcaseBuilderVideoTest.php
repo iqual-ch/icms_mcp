@@ -95,6 +95,16 @@ class ShowcaseBuilderVideoTest extends KernelTestBase {
 
     $this->createMediaType('image', ['id' => 'image']);
     $this->createMediaType('video_file', ['id' => 'video', 'label' => 'Video']);
+    FieldStorageConfig::create([
+      'field_name' => 'field_caption',
+      'entity_type' => 'media',
+      'type' => 'string',
+    ])->save();
+    FieldConfig::create([
+      'field_name' => 'field_caption',
+      'entity_type' => 'media',
+      'bundle' => 'image',
+    ])->save();
 
     NodeType::create(['type' => 'icms_page', 'name' => 'Page'])->save();
     ParagraphsType::create(['id' => self::LAYOUT, 'label' => 'Media'])->save();
@@ -172,6 +182,32 @@ class ShowcaseBuilderVideoTest extends KernelTestBase {
     $this->builder->delete();
     $this->assertNull($this->sampleVideo());
     $this->assertNull($this->container->get('entity_type.manager')->getStorage('file')->load($fid));
+  }
+
+  /**
+   * Sample media of a type with a caption field carry a caption.
+   *
+   * Media of an earlier run get theirs on the next one; a type without the
+   * field is left as it is.
+   */
+  public function testSampleMediaHaveCaptions(): void {
+    $this->builder->build(['samples' => FALSE]);
+    $storage = $this->container->get('entity_type.manager')->getStorage('media');
+    $image = static function () use ($storage): MediaInterface {
+      $storage->resetCache();
+      $media = $storage->loadByProperties(['uuid' => ShowcaseBuilder::uuid('media:2')]);
+      return reset($media);
+    };
+    $this->assertSame('Caption of sample image 2', $image()->get('field_caption')->value);
+    $this->assertFalse($this->sampleVideo()->hasField('field_caption'));
+
+    $image()->set('field_caption', NULL)->save();
+    $this->builder->build(['samples' => FALSE]);
+    $this->assertSame('Caption of sample image 2', $image()->get('field_caption')->value);
+
+    $image()->set('field_caption', 'Written by an editor')->save();
+    $this->builder->build(['samples' => FALSE]);
+    $this->assertSame('Written by an editor', $image()->get('field_caption')->value);
   }
 
   /**

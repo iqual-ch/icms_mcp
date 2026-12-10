@@ -17,6 +17,7 @@ use Drupal\Core\State\StateInterface;
 use Drupal\icms_mcp\Catalog\IcmsCatalogBuilder;
 use Drupal\icms_mcp\Catalog\LayoutExampleIndex;
 use Drupal\icms_mcp\Service\IcmsMcpOperations;
+use Drupal\media\MediaInterface;
 use Drupal\node\NodeInterface;
 
 /**
@@ -148,6 +149,10 @@ final class ShowcaseBuilder {
    */
   public function build(array $options = []): array {
     $this->warnings = [];
+    // What an earlier build on this instance looked up may have changed since.
+    $this->images = NULL;
+    $this->files = [];
+    $this->terms = [];
     $only = array_values(array_filter(array_map('strval', $options['bundles'] ?? [])));
     $force = !empty($options['force']);
     $config = $this->configFactory->get('icms_mcp.catalog_examples');
@@ -696,10 +701,10 @@ final class ShowcaseBuilder {
             'name' => 'Showcase sample remote video',
             'status' => 1,
             $source->getName() => self::REMOTE_VIDEO,
-          ]);
+          ] + $this->caption($bundle, 'Caption of the sample remote video'));
           $media->save();
         }
-        $ids[] = (int) $media->id();
+        $ids[] = $this->captioned($media, 'Caption of the sample remote video');
       }
       catch (\Throwable $e) {
         $this->warnings[] = "The sample remote video was not created ({$e->getMessage()}): layouts show without one.";
@@ -727,7 +732,7 @@ final class ShowcaseBuilder {
     $mediaStorage = $this->entityTypeManager->getStorage('media');
     $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid('media:video:1')]);
     if ($existing) {
-      return [(int) reset($existing)->id()];
+      return [$this->captioned(reset($existing), 'Caption of the sample video')];
     }
     try {
       $directory = 'public://icms-showcase';
@@ -743,7 +748,7 @@ final class ShowcaseBuilder {
         'name' => 'Showcase sample video',
         'status' => 1,
         $sourceField => ['target_id' => $file->id()],
-      ]);
+      ] + $this->caption($bundle, 'Caption of the sample video'));
       $media->save();
       return [(int) $media->id()];
     }
@@ -1000,7 +1005,7 @@ final class ShowcaseBuilder {
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
       $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid('media:' . $i)]);
       if ($existing) {
-        $this->images[] = (int) reset($existing)->id();
+        $this->images[] = $this->captioned(reset($existing), 'Caption of sample image ' . $i);
         continue;
       }
       if ($sourceField === NULL || !function_exists('imagecreatetruecolor')) {
@@ -1019,7 +1024,7 @@ final class ShowcaseBuilder {
         'name' => 'Showcase sample ' . $i,
         'status' => 1,
         $sourceField => ['target_id' => $file->id(), 'alt' => 'Sample image ' . $i],
-      ]);
+      ] + $this->caption($bundle, 'Caption of sample image ' . $i));
       $media->save();
       $this->images[] = (int) $media->id();
     }
@@ -1069,7 +1074,7 @@ final class ShowcaseBuilder {
       for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
         $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid("media:{$kind}:{$i}")]);
         if ($existing) {
-          $ids[] = (int) reset($existing)->id();
+          $ids[] = $this->captioned(reset($existing), "Caption of sample {$kind} {$i}");
           continue;
         }
         $data = match ($extension) {
@@ -1093,13 +1098,44 @@ final class ShowcaseBuilder {
           'name' => 'Showcase sample ' . $kind . ' ' . $i,
           'status' => 1,
           $source->getName() => ['target_id' => $file->id()] + ($kind === 'icon' ? ['alt' => 'Sample icon ' . $i] : []),
-        ]);
+        ] + $this->caption($bundle, "Caption of sample {$kind} {$i}"));
         $media->save();
         $ids[] = (int) $media->id();
       }
       return $this->files[$bundle] = $ids;
     }
     return [];
+  }
+
+  /**
+   * The caption of a sample media, for a media type that has a caption field.
+   *
+   * A layout that can show captions shows none without one, and then the
+   * option that switches them on changes nothing.
+   *
+   * @return array<string, string>
+   *   The value by field name, empty when the type has no caption field.
+   */
+  private function caption(string $bundle, string $text): array {
+    foreach ($this->fieldManager->getFieldDefinitions('media', $bundle) as $name => $definition) {
+      $isText = str_starts_with($definition->getType(), 'string');
+      if ($isText && !$definition->getFieldStorageDefinition()->isBaseField() && str_contains($name, 'caption')) {
+        return [$name => $text];
+      }
+    }
+    return [];
+  }
+
+  /**
+   * Give a sample media of an earlier run its caption; returns its id.
+   */
+  private function captioned(MediaInterface $media, string $text): int {
+    foreach ($this->caption($media->bundle(), $text) as $name => $value) {
+      if ($media->get($name)->isEmpty()) {
+        $media->set($name, $value)->save();
+      }
+    }
+    return (int) $media->id();
   }
 
   /**
