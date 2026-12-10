@@ -313,7 +313,8 @@ and one per other option value, each changing a single option; an option that
 only shows while a checkbox of its group is on (slider columns) gets that
 checkbox with it. The values that change the layout come first, then every
 colour, then every spacing. An element with options of its own (the style of a
-button) shows each value once. The section's first text field names the value
+button) shows each value once. A layout that holds several items (cards,
+slides) has one more section with a single item. The section's first text field names the value
 it shows. Sections are filled with
 sample text and three sample images drawn on the spot, so it builds on an
 environment that reaches no other host.

@@ -157,8 +157,14 @@ final class ShowcaseBuilder {
       }
       $label = (string) ($paragraphBundles[$bundle]['label'] ?? $bundle);
       $paragraphs = [];
-      foreach (self::sections($this->catalogBuilder->optionDefinitionsForBundle($bundle) ?? []) as $index => $section) {
-        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index);
+      $sections = self::sections($this->catalogBuilder->optionDefinitionsForBundle($bundle) ?? []);
+      // A layout that holds several items looks different with one: a slider
+      // has nothing to slide, a row of cards is a single card.
+      if ($this->holdsItems($bundle)) {
+        array_splice($sections, 1, 0, [['label' => 'Single item', 'options' => [], 'items' => 1]]);
+      }
+      foreach ($sections as $index => $section) {
+        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL);
       }
       $result = $this->import('page/' . $bundle, $pageBundle, ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
       $page = ['bundle' => $bundle, 'sections' => count($paragraphs), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
@@ -345,13 +351,13 @@ final class ShowcaseBuilder {
   /**
    * One paragraph with sample content, as import_pivot takes it.
    */
-  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index): array {
+  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index, ?int $items = NULL): array {
     $attributes = [];
     foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
       if ($definition->getFieldStorageDefinition()->isBaseField()) {
         continue;
       }
-      $value = $this->sampleValue($definition, $title, $depth, $index);
+      $value = $this->sampleValue($definition, $title, $depth, $index, $items);
       if ($value !== NULL) {
         $attributes[$name] = $value;
       }
@@ -362,7 +368,7 @@ final class ShowcaseBuilder {
   /**
    * A sample value for one field, or NULL to leave it at its default.
    */
-  private function sampleValue(FieldDefinitionInterface $definition, string $title, int $depth, int $index): mixed {
+  private function sampleValue(FieldDefinitionInterface $definition, string $title, int $depth, int $index, ?int $items = NULL): mixed {
     $name = $definition->getName();
     $many = $definition->getFieldStorageDefinition()->getCardinality() !== 1;
     $target = (string) ($definition->getSetting('target_type') ?? '');
@@ -469,6 +475,9 @@ final class ShowcaseBuilder {
         if ($cardinality > 0) {
           $count = min($count, $cardinality);
         }
+        if ($items !== NULL && !$this->isButton($child)) {
+          $count = min($count, $items);
+        }
         $children = [];
         for ($i = 0; $i < $count; $i++) {
           $options = $variants[$i]['options'] ?? [];
@@ -482,6 +491,23 @@ final class ShowcaseBuilder {
         return $children;
     }
     return NULL;
+  }
+
+  /**
+   * Whether a layout is filled with several items of its own (cards, slides).
+   */
+  private function holdsItems(string $bundle): bool {
+    $existing = $this->bundleInfo->getBundleInfo('paragraph');
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $definition) {
+      if ($definition->getType() !== 'entity_reference_revisions' || $definition->getSetting('target_type') !== 'paragraph' || $definition->getFieldStorageDefinition()->getCardinality() === 1) {
+        continue;
+      }
+      $bundles = array_values(array_filter(array_keys($definition->getSetting('handler_settings')['target_bundles'] ?? []), static fn ($child): bool => is_string($child) && isset($existing[$child])));
+      if ($bundles && !$this->isButton(in_array('icms_layout_text', $bundles, TRUE) ? 'icms_layout_text' : $bundles[0])) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
