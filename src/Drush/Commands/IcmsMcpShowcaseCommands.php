@@ -27,7 +27,7 @@ final class IcmsMcpShowcaseCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'icms-mcp:showcase', aliases: ['icms-mcp-showcase'])]
   #[CLI\Option(name: 'bundles', description: 'Comma-separated layout bundles to build (default: every layout the page type allows).')]
-  #[CLI\Option(name: 'no-samples', description: 'Do not create sample nodes for content types with fewer than three published nodes.')]
+  #[CLI\Option(name: 'no-samples', description: 'Do not create the three sample nodes per content type.')]
   #[CLI\Option(name: 'force', description: 'Rewrite pages whose content did not change.')]
   #[CLI\Option(name: 'menu', description: 'Menu for the root link when the root page has none (default: the configured menu, then main).')]
   #[CLI\Usage(name: 'drush icms-mcp:showcase', description: 'One page per layout, one section per option value, below the root in icms_mcp.catalog_examples.')]
@@ -66,9 +66,9 @@ final class IcmsMcpShowcaseCommands extends DrushCommands {
   public function delete(array $options = ['dry-run' => FALSE]): void {
     $result = $this->builder->delete((bool) $options['dry-run']);
     $this->output()->writeln(sprintf(
-      '%s %d nodes, %d menu links, %d images, %d files.',
+      '%s %d nodes, %d menu links, %d media, %d files, %d terms.',
       $result['dry_run'] ? 'Would remove' : 'Removed',
-      $result['nodes'], $result['menu_links'], $result['media'], $result['files'],
+      $result['nodes'], $result['menu_links'], $result['media'], $result['files'], $result['terms'],
     ));
   }
 

@@ -317,11 +317,31 @@ button) shows each value once. A layout that holds several items (cards,
 slides) has one more section with a single item. The section's first text field names the value
 it shows. Sections are filled with
 sample text and three sample images drawn on the spot, so it builds on an
-environment that reaches no other host.
+environment that reaches no other host. A field that takes documents or icons
+gets three small PDFs or SVG icons, made the same way.
 
-A layout that lists or references content shows nothing on an empty site.
-Every content type with fewer than three published nodes therefore gets three
-sample nodes (`--no-samples` skips this).
+What a listing shows is chosen in a field of the layout, not in an option: all,
+the chosen topics, the topics of the page. Each other value of such a field
+(a required list field with one value) gets a section too. The showcase pages
+and two of the three sample nodes carry a sample topic, the third another, so
+a listing filtered by topic shows two items where one that lists all shows
+three.
+
+A media field that takes more than photos gets a section per other media
+type: a remote video (a public sample video, the one sample that needs another
+host; left out where it is not reached), and a video file (a four-second MP4
+the module ships in `resources/showcase/`, for a video type that takes MP4;
+any other type shows media the site already has, when it has any).
+
+A layout without a short text of its own (media, a slider) cannot say which
+value a section shows. A text layout before each of its sections does. The
+example index leaves these labels out and gives their text as the `title` of
+the example after them; `ordinal` still counts them, as the public page does.
+
+A layout that lists or references content shows nothing without content it
+can list. Every content type therefore gets three published sample nodes, also
+where the site has content of its own: an event that is over is not listed
+(`--no-samples` skips this).
 
 Everything is marked and safe to remove: pages and sample nodes carry a source
 key under `https://icms-showcase.invalid/`, which no migrated page can have;

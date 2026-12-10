@@ -33,7 +33,7 @@ use Drupal\node\NodeInterface;
  * - nodes (showcase pages and sample content) carry a source key that starts
  *   with `https://icms-showcase.invalid/`; `.invalid` is reserved (RFC 2606),
  *   so no migrated page can ever carry it;
- * - sample images, their files and the menu links have uuids derived from
+ * - sample media, their files and the menu links have uuids derived from
  *   their name, so a second run finds them instead of creating twins.
  *
  * Pages are written through `import_pivot`, the same path a migration takes,
@@ -55,6 +55,28 @@ final class ShowcaseBuilder {
 
   private const IMAGE_COUNT = 3;
 
+  private const PAGE_BUNDLE = 'icms_page';
+
+  /**
+   * The layout that labels a section of a layout without a text of its own.
+   */
+  private const LABEL_BUNDLE = 'icms_layout_text';
+
+  /**
+   * The video a sample remote video points at (Big Buck Bunny, CC BY 3.0).
+   */
+  private const REMOTE_VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+
+  /**
+   * The sample video file, drawn once and shipped with the module.
+   */
+  private const VIDEO_FILE = 'resources/showcase/sample-video.mp4';
+
+  /**
+   * The page a sample embed frames.
+   */
+  private const EMBED_PAGE = '<body style="margin:0;display:grid;place-items:center;height:100vh;font:20px sans-serif;background:#184e77;color:#fff">Sample embed</body>';
+
   private const SAMPLE_COUNT = 3;
 
   /**
@@ -63,6 +85,13 @@ final class ShowcaseBuilder {
    * @var int[]|null
    */
   private ?array $images = NULL;
+
+  /**
+   * Sample document and icon media ids per media bundle.
+   *
+   * @var array<string, int[]>
+   */
+  private array $files = [];
 
   /**
    * Published nodes to list or reference, per node bundle.
@@ -77,6 +106,11 @@ final class ShowcaseBuilder {
    * @var array<string, int|null>
    */
   private array $terms = [];
+
+  /**
+   * The language the showcase is written in.
+   */
+  private string $langcode = '';
 
   /**
    * @var string[]
@@ -107,8 +141,8 @@ final class ShowcaseBuilder {
    *
    * @param array $options
    *   - `bundles` (string[]): only these layout bundles (default: all);
-   *   - `samples` (bool): create sample nodes for content types that have
-   *     fewer than three published nodes (default TRUE);
+   *   - `samples` (bool): create three published sample nodes per content
+   *     type (default TRUE);
    *   - `force` (bool): rewrite pages whose content did not change;
    *   - `menu` (string): menu for a root link that does not exist yet.
    */
@@ -126,6 +160,7 @@ final class ShowcaseBuilder {
     }
     $langcode = trim((string) ($config->get('langcode') ?? ''))
       ?: ($root?->language()->getId() ?? $this->languageManager->getDefaultLanguage()->getId());
+    $this->langcode = $langcode;
 
     $samples = ($options['samples'] ?? TRUE) ? $this->sampleNodes($langcode, $layoutsField, $force) : [];
     $this->collectNodes();
@@ -163,11 +198,22 @@ final class ShowcaseBuilder {
       if ($this->holdsItems($bundle)) {
         array_splice($sections, 1, 0, [['label' => 'Single item', 'options' => [], 'items' => 1]]);
       }
+      // What a listing shows is chosen in a field, not in an option: all,
+      // the chosen topics, the topics of the page.
+      array_splice($sections, 1, 0, array_merge($this->fieldSections($bundle), $this->mediaSections($bundle)));
+      // A layout without a text of its own (media, a slider) cannot say which
+      // value it shows: a short text layout before it does.
+      $labelled = !$this->namesItself($bundle) && isset($paragraphBundles[self::LABEL_BUNDLE]) && $bundle !== self::LABEL_BUNDLE;
       foreach ($sections as $index => $section) {
-        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL);
+        if ($labelled) {
+          $paragraphs[] = ['sequence' => count($paragraphs)] + $this->labelSpec($section['label']);
+        }
+        $spec = $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
+        $spec['attributes'] = ($section['attributes'] ?? []) + $spec['attributes'];
+        $paragraphs[] = ['sequence' => count($paragraphs)] + $spec;
       }
-      $result = $this->import('page/' . $bundle, $pageBundle, ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
-      $page = ['bundle' => $bundle, 'sections' => count($paragraphs), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
+      $result = $this->import('page/' . $bundle, $pageBundle, $this->sampleTopics('node', $pageBundle, 1) + ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
+      $page = ['bundle' => $bundle, 'sections' => count($sections), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
       foreach ($result['warnings'] ?? [] as $warning) {
         $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
       }
@@ -211,13 +257,32 @@ final class ShowcaseBuilder {
     $media = [];
     $files = [];
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
-      if ($this->entityTypeManager->hasDefinition('media')) {
-        $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $i)]);
+      foreach (['', 'document:', 'icon:', 'remote-video:', 'video:'] as $kind) {
+        if ($this->entityTypeManager->hasDefinition('media')) {
+          $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $kind . $i)]);
+        }
+        $files += $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $kind . $i)]);
       }
-      $files += $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $i)]);
     }
 
-    $summary = ['status' => 'ok', 'dry_run' => $dryRun, 'nodes' => count($nids), 'menu_links' => count($links), 'media' => count($media), 'files' => count($files), 'nids' => $nids];
+    $terms = [];
+    if ($this->entityTypeManager->hasDefinition('taxonomy_term')) {
+      foreach (array_keys($this->bundleInfo->getBundleInfo('taxonomy_term')) as $vocabulary) {
+        foreach ([1, 2] as $number) {
+          $terms += $this->entityTypeManager->getStorage('taxonomy_term')->loadByProperties(['uuid' => self::uuid("term:{$vocabulary}:{$number}")]);
+        }
+      }
+    }
+    $summary = [
+      'status' => 'ok',
+      'dry_run' => $dryRun,
+      'nodes' => count($nids),
+      'menu_links' => count($links),
+      'media' => count($media),
+      'files' => count($files),
+      'terms' => count($terms),
+      'nids' => $nids,
+    ];
     if ($dryRun) {
       return $summary;
     }
@@ -233,6 +298,9 @@ final class ShowcaseBuilder {
     }
     if ($files) {
       $this->entityTypeManager->getStorage('file')->delete($files);
+    }
+    if ($terms) {
+      $this->entityTypeManager->getStorage('taxonomy_term')->delete($terms);
     }
     return $summary;
   }
@@ -351,7 +419,7 @@ final class ShowcaseBuilder {
   /**
    * One paragraph with sample content, as import_pivot takes it.
    */
-  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index, ?int $items = NULL): array {
+  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index, ?int $items = NULL, array $fields = []): array {
     $attributes = [];
     foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
       if ($definition->getFieldStorageDefinition()->isBaseField()) {
@@ -361,6 +429,19 @@ final class ShowcaseBuilder {
       if ($value !== NULL) {
         $attributes[$name] = $value;
       }
+    }
+    // Text set in columns only shows as columns when there is enough of it.
+    if (preg_grep('/textcolumn/i', array_keys($options))) {
+      foreach ($attributes as $name => $value) {
+        if (is_array($value) && isset($value['value'], $value['format'])) {
+          $attributes[$name]['value'] = str_repeat($value['value'], 4);
+        }
+      }
+    }
+    if ($fields) {
+      // A choice other than the default is one that filters: it gets the
+      // sample topic the sample nodes and the showcase pages carry.
+      $attributes = $fields + $this->sampleTopics('paragraph', $bundle, 1) + $attributes;
     }
     return ['type' => $bundle, 'attributes' => $attributes] + ($options ? ['options' => $options] : []);
   }
@@ -384,14 +465,22 @@ final class ShowcaseBuilder {
           str_contains($name, 'pretitle') => $depth === 0 ? $title : 'Showcase',
           str_contains($name, 'subtitle') => 'A short line that supports the title',
           str_contains($name, 'link_label') => 'Read more',
+          // An embed that needs no other host: the page it frames is in the
+          // markup itself.
+          str_contains($name, 'embed_code') => '<iframe title="Sample embed" loading="lazy" srcdoc="' . htmlspecialchars(self::EMBED_PAGE, ENT_QUOTES) . '"></iframe>',
           str_contains($name, 'link_title'), str_contains($name, 'link_params'), str_contains($name, 'embed') => NULL,
-          str_contains($name, 'firstname') => 'Alex',
-          str_contains($name, 'lastname') => 'Sample ' . ($index + 1),
+          str_contains($name, 'firstname'), str_contains($name, 'first_name') => 'Alex',
+          str_contains($name, 'lastname'), str_contains($name, 'last_name') => 'Sample ' . ($index + 1),
           str_contains($name, 'anchor') => self::slug($title),
           str_contains($name, 'title') => $depth === 0 && $pretitled ? 'A title of ordinary length' : $title,
           str_contains($name, 'name') => $title,
-          $definition->isRequired() => 'Sample ' . mb_strtolower((string) $definition->getLabel()),
-          default => NULL,
+          str_contains($name, 'question') => 'What does question ' . ($index + 1) . ' look like?',
+          str_contains($name, 'email') => 'sample@example.com',
+          str_contains($name, 'phone') => '+41 44 000 00 0' . ($index % 10),
+          // Any other text is filled too: an empty question, position or
+          // quote leaves a hole no real page has.
+          $definition->getType() === 'string_long' => 'Sample text that stands in for real content.',
+          default => 'Sample ' . mb_strtolower((string) $definition->getLabel()),
         };
 
       case 'text':
@@ -432,12 +521,29 @@ final class ShowcaseBuilder {
         $format = $definition->getSetting('datetime_type') === 'date' ? 'Y-m-d' : 'Y-m-d\TH:i:s';
         return ['value' => gmdate($format, $start)] + ($definition->getType() === 'daterange' ? ['end_value' => gmdate($format, $start + 7200)] : []);
 
+      case 'webform':
+        // A form the site has: `contact` when there is one, else the first
+        // open form that is not a template.
+        if (!$this->entityTypeManager->hasDefinition('webform')) {
+          return NULL;
+        }
+        $webforms = array_filter(
+          $this->entityTypeManager->getStorage('webform')->loadMultiple(),
+          static fn ($webform): bool => $webform->isOpen() && !$webform->isTemplate(),
+        );
+        ksort($webforms);
+        $webform = $webforms['contact'] ?? reset($webforms);
+        return $webform ? ['target_id' => (string) $webform->id()] : NULL;
+
       case 'tablefield':
         return ['rows' => [['Item', 'Value', 'Note'], ['First', '10', 'Sample'], ['Second', '20', 'Sample'], ['Third', '30', 'Sample']]];
 
       case 'entity_reference':
         if ($target === 'media') {
-          $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : [];
+          $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : $this->files($bundles);
+          foreach ($images ? [] : $bundles as $bundle) {
+            $images = $images ?: $this->otherMedia((string) $bundle);
+          }
           if (!$images) {
             return NULL;
           }
@@ -494,6 +600,237 @@ final class ShowcaseBuilder {
   }
 
   /**
+   * One section per other value of a layout's own choice fields.
+   *
+   * A choice field is a required single-value list field (the listing type,
+   * the sorting); the style and the level of the title are not one.
+   *
+   * @return array<int, array{label: string, options: array, fields: array<string, string>}>
+   *   Sections, as sections() returns them, with the field value to set.
+   */
+  private function fieldSections(string $bundle): array {
+    $sections = [];
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
+      $storage = $definition->getFieldStorageDefinition();
+      if ($storage->isBaseField() || $definition->getType() !== 'list_string' || $storage->getCardinality() !== 1 || !$definition->isRequired() || str_contains($name, 'title')) {
+        continue;
+      }
+      $values = options_allowed_values($storage);
+      $default = (string) ($definition->getDefaultValueLiteral()[0]['value'] ?? array_key_first($values));
+      foreach ($values as $value => $valueLabel) {
+        if ((string) $value !== $default) {
+          $sections[] = [
+            'label' => $definition->getLabel() . ': ' . $valueLabel,
+            'options' => [],
+            'fields' => [$name => (string) $value],
+          ];
+        }
+      }
+    }
+    return $sections;
+  }
+
+  /**
+   * One section per other media type a layout's media field takes.
+   *
+   * The default section shows photos. A field that also takes a video or a
+   * remote video gets a section with one of each the showcase can show.
+   *
+   * @return array<int, array{label: string, options: array, attributes: array}>
+   *   Sections, as sections() returns them, with the field value to set.
+   */
+  private function mediaSections(string $bundle): array {
+    $sections = [];
+    $image = $this->imageBundle();
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
+      $types = array_keys($definition->getSetting('handler_settings')['target_bundles'] ?? []);
+      if ($definition->getFieldStorageDefinition()->isBaseField() || $definition->getSetting('target_type') !== 'media' || $image === NULL || !in_array($image, $types, TRUE)) {
+        continue;
+      }
+      foreach (array_diff($types, [$image]) as $type) {
+        $ids = $this->otherMedia((string) $type);
+        if (!$ids) {
+          continue;
+        }
+        $item = ['target_id' => $ids[0]];
+        $typeLabel = $this->entityTypeManager->getStorage('media_type')->load($type)?->label() ?? $type;
+        $single = $definition->getFieldStorageDefinition()->getCardinality() === 1;
+        $sections[] = [
+          'label' => $definition->getLabel() . ': ' . $typeLabel,
+          'options' => [],
+          'attributes' => [$name => $single ? $item : [$item]],
+        ];
+      }
+    }
+    return $sections;
+  }
+
+  /**
+   * Media of a bundle that is neither a photo, a document nor an icon.
+   *
+   * A remote video is made here, from a public video: it is the one sample
+   * that needs another host, and is left out where that host is not reached.
+   * A video file is the short clip the module ships. A type the showcase
+   * cannot make (audio, a video type that takes no MP4) is shown with media
+   * the site already has, when it has any.
+   *
+   * @return int[]
+   *   Media ids, empty when the showcase has none to show.
+   */
+  private function otherMedia(string $bundle): array {
+    if (isset($this->files[$bundle])) {
+      return $this->files[$bundle];
+    }
+    $storage = $this->entityTypeManager->getStorage('media');
+    $type = $this->entityTypeManager->getStorage('media_type')->load($bundle);
+    $source = $type?->getSource()->getSourceFieldDefinition($type);
+    $ids = [];
+    if ($source !== NULL && str_starts_with($type->getSource()->getPluginId(), 'oembed')) {
+      $existing = $storage->loadByProperties(['uuid' => self::uuid('media:remote-video:1')]);
+      $media = reset($existing);
+      try {
+        if (!$media) {
+          $media = $storage->create([
+            'bundle' => $bundle,
+            'uuid' => self::uuid('media:remote-video:1'),
+            'name' => 'Showcase sample remote video',
+            'status' => 1,
+            $source->getName() => self::REMOTE_VIDEO,
+          ]);
+          $media->save();
+        }
+        $ids[] = (int) $media->id();
+      }
+      catch (\Throwable $e) {
+        $this->warnings[] = "The sample remote video was not created ({$e->getMessage()}): layouts show without one.";
+      }
+    }
+    elseif ($source !== NULL && $type->getSource()->getPluginId() === 'video_file' && in_array('mp4', preg_split('/[\s,]+/', strtolower((string) $source->getSetting('file_extensions'))) ?: [], TRUE)) {
+      $ids = $this->video($bundle, $source->getName());
+    }
+    if (!$ids && $source !== NULL && !str_starts_with($type->getSource()->getPluginId(), 'oembed')) {
+      $ids = array_map('intval', array_values($storage->getQuery()->accessCheck(FALSE)->condition('bundle', $bundle)->condition('status', 1)->sort('mid')->range(0, 1)->execute()));
+    }
+    return $this->files[$bundle] = $ids;
+  }
+
+  /**
+   * The sample video, copied from the module once and found again by uuid.
+   *
+   * Shipped rather than drawn: PHP draws no video, and a showcase must build
+   * on an environment that reaches no other host.
+   *
+   * @return int[]
+   *   The media id, empty when the video could not be made.
+   */
+  private function video(string $bundle, string $sourceField): array {
+    $mediaStorage = $this->entityTypeManager->getStorage('media');
+    $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid('media:video:1')]);
+    if ($existing) {
+      return [(int) reset($existing)->id()];
+    }
+    try {
+      $directory = 'public://icms-showcase';
+      $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+      $uri = $this->fileSystem->copy(dirname(__DIR__, 2) . '/' . self::VIDEO_FILE, "{$directory}/sample-video.mp4", FileExists::Replace);
+      $fileStorage = $this->entityTypeManager->getStorage('file');
+      $files = $fileStorage->loadByProperties(['uuid' => self::uuid('file:video:1')]);
+      $file = reset($files) ?: $fileStorage->create(['uuid' => self::uuid('file:video:1'), 'uri' => $uri, 'status' => 1]);
+      $file->save();
+      $media = $mediaStorage->create([
+        'bundle' => $bundle,
+        'uuid' => self::uuid('media:video:1'),
+        'name' => 'Showcase sample video',
+        'status' => 1,
+        $sourceField => ['target_id' => $file->id()],
+      ]);
+      $media->save();
+      return [(int) $media->id()];
+    }
+    catch (\Throwable $e) {
+      $this->warnings[] = "The sample video was not created ({$e->getMessage()}): layouts show without one.";
+      return [];
+    }
+  }
+
+  /**
+   * Whether a layout has a short text that can name the value it shows.
+   */
+  private function namesItself(string $bundle): bool {
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $definition) {
+      if ($definition->getType() === 'string' && !$definition->getFieldStorageDefinition()->isBaseField()) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * A text layout that only says which value the next section shows.
+   *
+   * The example index leaves it out: on a showcase page it lists the layouts
+   * of the page's own bundle.
+   */
+  private function labelSpec(string $label): array {
+    $attributes = [];
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', self::LABEL_BUNDLE) as $name => $definition) {
+      if (!$definition->getFieldStorageDefinition()->isBaseField() && in_array($definition->getType(), ['string', 'string_long'], TRUE) && str_contains($name, 'title') && !str_contains($name, 'pretitle') && !str_contains($name, 'subtitle')) {
+        $attributes[$name] = $label;
+        break;
+      }
+    }
+    return ['type' => self::LABEL_BUNDLE, 'attributes' => $attributes];
+  }
+
+  /**
+   * A sample term for each term field of a bundle.
+   *
+   * @return array<string, array<int, array{target_id: int}>>
+   *   Field values by field name.
+   */
+  private function sampleTopics(string $entityType, string $bundle, int $number): array {
+    if (!$this->entityTypeManager->hasDefinition('taxonomy_term')) {
+      return [];
+    }
+    $values = [];
+    foreach ($this->fieldManager->getFieldDefinitions($entityType, $bundle) as $name => $definition) {
+      if ($definition->getFieldStorageDefinition()->isBaseField() || $definition->getType() !== 'entity_reference' || $definition->getSetting('target_type') !== 'taxonomy_term') {
+        continue;
+      }
+      $vocabulary = (string) (array_key_first($definition->getSetting('handler_settings')['target_bundles'] ?? []) ?? '');
+      $tid = $vocabulary === '' ? NULL : $this->sampleTerm($vocabulary, $number);
+      if ($tid !== NULL) {
+        $values[$name] = [['target_id' => $tid]];
+      }
+    }
+    return $values;
+  }
+
+  /**
+   * A sample term of a vocabulary, made once and found again by uuid.
+   */
+  private function sampleTerm(string $vocabulary, int $number): ?int {
+    $key = "sample:{$vocabulary}:{$number}";
+    if (!array_key_exists($key, $this->terms)) {
+      $storage = $this->entityTypeManager->getStorage('taxonomy_term');
+      $label = $this->entityTypeManager->getStorage('taxonomy_vocabulary')->load($vocabulary)?->label();
+      $terms = $label === NULL ? [] : $storage->loadByProperties(['uuid' => self::uuid("term:{$vocabulary}:{$number}")]);
+      $term = reset($terms);
+      if (!$term && $label !== NULL) {
+        $term = $storage->create([
+          'vid' => $vocabulary,
+          'uuid' => self::uuid("term:{$vocabulary}:{$number}"),
+          'name' => 'Sample ' . mb_strtolower((string) $label) . ' ' . $number,
+          'langcode' => $this->langcode ?: $this->languageManager->getDefaultLanguage()->getId(),
+        ]);
+        $term->save();
+      }
+      $this->terms[$key] = $term ? (int) $term->id() : NULL;
+    }
+    return $this->terms[$key];
+  }
+
+  /**
    * Whether a layout is filled with several items of its own (cards, slides).
    */
   private function holdsItems(string $bundle): bool {
@@ -523,7 +860,11 @@ final class ShowcaseBuilder {
   }
 
   /**
-   * Sample nodes for content types that have too few to fill a listing.
+   * Three published sample nodes per content type, to fill the listings.
+   *
+   * Also where the site has content of its own: that content may be of a kind
+   * a listing leaves out (an event that is over), and then the layout would
+   * show nothing.
    */
   private function sampleNodes(string $langcode, string $layoutsField, bool $force): array {
     $created = [];
@@ -531,11 +872,6 @@ final class ShowcaseBuilder {
     foreach ($this->bundleInfo->getBundleInfo('node') as $bundle => $info) {
       $definitions = $this->fieldManager->getFieldDefinitions('node', (string) $bundle);
       if (!isset($definitions[$key])) {
-        continue;
-      }
-      $query = $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(FALSE)->condition('type', $bundle)->condition('status', 1);
-      $query->condition($query->orConditionGroup()->notExists($key)->condition($key, self::keyPrefix() . '%', 'NOT LIKE'));
-      if ((int) $query->count()->execute() >= self::SAMPLE_COUNT) {
         continue;
       }
       for ($i = 0; $i < self::SAMPLE_COUNT; $i++) {
@@ -552,6 +888,9 @@ final class ShowcaseBuilder {
             $attributes[$name] = $value;
           }
         }
+        // The last sample has another topic, so a listing filtered by topic
+        // shows fewer than one that lists all.
+        $attributes = $this->sampleTopics('node', (string) $bundle, $i < self::SAMPLE_COUNT - 1 ? 1 : 2) + $attributes;
         $result = $this->import('sample/' . $bundle . '/' . ($i + 1), (string) $bundle, $attributes, [], '', $force);
         if (empty($result['nid'])) {
           $this->warnings[] = "Sample {$bundle} " . ($i + 1) . ' was not created: ' . (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
@@ -688,6 +1027,120 @@ final class ShowcaseBuilder {
   }
 
   /**
+   * Sample documents or icons, for a media field that takes no photo.
+   *
+   * A document bundle (a file source) gets three small PDFs, or text files
+   * where it takes no PDF; an icon bundle (an image source that takes SVG)
+   * gets three icons. Like the images they are made here and found again by
+   * uuid.
+   *
+   * @param string[] $bundles
+   *   The media bundles the field allows.
+   *
+   * @return int[]
+   *   Media ids.
+   */
+  private function files(array $bundles): array {
+    if (!$this->entityTypeManager->hasDefinition('media_type')) {
+      return [];
+    }
+    foreach ($bundles as $bundle) {
+      if (isset($this->files[$bundle])) {
+        return $this->files[$bundle];
+      }
+      $type = $this->entityTypeManager->getStorage('media_type')->load($bundle);
+      $source = $type?->getSource()->getSourceFieldDefinition($type);
+      if ($source === NULL) {
+        continue;
+      }
+      $extensions = preg_split('/\s+/', strtolower((string) $source->getSetting('file_extensions')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+      [$kind, $extension] = match (TRUE) {
+        $type->getSource()->getPluginId() === 'image' && in_array('svg', $extensions, TRUE) => ['icon', 'svg'],
+        $type->getSource()->getPluginId() === 'file' && in_array('pdf', $extensions, TRUE) => ['document', 'pdf'],
+        $type->getSource()->getPluginId() === 'file' && in_array('txt', $extensions, TRUE) => ['document', 'txt'],
+        default => [NULL, NULL],
+      };
+      if ($kind === NULL) {
+        continue;
+      }
+      $mediaStorage = $this->entityTypeManager->getStorage('media');
+      $fileStorage = $this->entityTypeManager->getStorage('file');
+      $ids = [];
+      for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
+        $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid("media:{$kind}:{$i}")]);
+        if ($existing) {
+          $ids[] = (int) reset($existing)->id();
+          continue;
+        }
+        $data = match ($extension) {
+          'svg' => self::drawIcon($i),
+          'pdf' => self::writePdf('Sample document ' . $i),
+          default => "Sample document {$i}\n\nThis file stands in for a real download.\n",
+        };
+        $directory = 'public://icms-showcase';
+        $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+        $uri = $this->fileSystem->saveData($data, "{$directory}/sample-{$kind}-{$i}.{$extension}", FileExists::Replace);
+        $files = $fileStorage->loadByProperties(['uuid' => self::uuid("file:{$kind}:{$i}")]);
+        $file = reset($files) ?: $fileStorage->create([
+          'uuid' => self::uuid("file:{$kind}:{$i}"),
+          'uri' => $uri,
+          'status' => 1,
+        ]);
+        $file->save();
+        $media = $mediaStorage->create([
+          'bundle' => $bundle,
+          'uuid' => self::uuid("media:{$kind}:{$i}"),
+          'name' => 'Showcase sample ' . $kind . ' ' . $i,
+          'status' => 1,
+          $source->getName() => ['target_id' => $file->id()] + ($kind === 'icon' ? ['alt' => 'Sample icon ' . $i] : []),
+        ]);
+        $media->save();
+        $ids[] = (int) $media->id();
+      }
+      return $this->files[$bundle] = $ids;
+    }
+    return [];
+  }
+
+  /**
+   * A 24×24 line icon in the text colour: a circle, a square or a triangle.
+   */
+  private static function drawIcon(int $number): string {
+    $shapes = [
+      '<circle cx="12" cy="12" r="9"/>',
+      '<rect x="4" y="4" width="16" height="16" rx="2"/>',
+      '<path d="M12 3 21 20H3Z"/>',
+    ];
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">' . $shapes[($number - 1) % count($shapes)] . '</svg>';
+  }
+
+  /**
+   * A one-page PDF that shows one line of text.
+   */
+  private static function writePdf(string $text): string {
+    $stream = 'BT /F1 24 Tf 72 720 Td (' . addcslashes($text, '\\()') . ') Tj ET';
+    $objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Length ' . strlen($stream) . " >>\nstream\n" . $stream . "\nendstream",
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ];
+    $pdf = "%PDF-1.4\n";
+    $offsets = [];
+    foreach ($objects as $index => $object) {
+      $offsets[] = strlen($pdf);
+      $pdf .= ($index + 1) . " 0 obj\n" . $object . "\nendobj\n";
+    }
+    $start = strlen($pdf);
+    $pdf .= 'xref' . "\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
+    foreach ($offsets as $offset) {
+      $pdf .= sprintf("%010d 00000 n \n", $offset);
+    }
+    return $pdf . 'trailer' . "\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n" . $start . "\n%%EOF\n";
+  }
+
+  /**
    * A 1600×1000 JPEG: a two-colour gradient with a few shapes and a number.
    *
    * Not blank on purpose: a crop, a focal point and an image side are only
@@ -731,9 +1184,16 @@ final class ShowcaseBuilder {
   }
 
   /**
-   * The content type whose layouts field allows the most layout bundles.
+   * The content type of the showcase pages: the plain page, when there is one.
+   *
+   * A type with a header of its own (an event, a news article) would put that
+   * header on top of every showcase page. Without a plain page it is the type
+   * whose layouts field allows the most layout bundles.
    */
   private function pageBundle(string $layoutsField): ?string {
+    if (isset($this->fieldManager->getFieldDefinitions('node', self::PAGE_BUNDLE)[$layoutsField])) {
+      return self::PAGE_BUNDLE;
+    }
     $best = NULL;
     $most = -1;
     foreach (array_keys($this->bundleInfo->getBundleInfo('node')) as $bundle) {
