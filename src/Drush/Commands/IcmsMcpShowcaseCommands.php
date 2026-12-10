@@ -66,9 +66,9 @@ final class IcmsMcpShowcaseCommands extends DrushCommands {
   public function delete(array $options = ['dry-run' => FALSE]): void {
     $result = $this->builder->delete((bool) $options['dry-run']);
     $this->output()->writeln(sprintf(
-      '%s %d nodes, %d menu links, %d images, %d files.',
+      '%s %d nodes, %d menu links, %d media, %d files, %d terms.',
       $result['dry_run'] ? 'Would remove' : 'Removed',
-      $result['nodes'], $result['menu_links'], $result['media'], $result['files'],
+      $result['nodes'], $result['menu_links'], $result['media'], $result['files'], $result['terms'],
     ));
   }
 

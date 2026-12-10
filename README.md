@@ -320,6 +320,13 @@ sample text and three sample images drawn on the spot, so it builds on an
 environment that reaches no other host. A field that takes documents or icons
 gets three small PDFs or SVG icons, made the same way.
 
+What a listing shows is chosen in a field of the layout, not in an option: all,
+the chosen topics, the topics of the page. Each other value of such a field
+(a required list field with one value) gets a section too. The showcase pages
+and two of the three sample nodes carry a sample topic, the third another, so
+a listing filtered by topic shows two items where one that lists all shows
+three.
+
 A layout that lists or references content shows nothing without content it
 can list. Every content type therefore gets three published sample nodes, also
 where the site has content of its own: an event that is over is not listed

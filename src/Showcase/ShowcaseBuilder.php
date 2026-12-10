@@ -93,6 +93,11 @@ final class ShowcaseBuilder {
   private array $terms = [];
 
   /**
+   * The language the showcase is written in.
+   */
+  private string $langcode = '';
+
+  /**
    * @var string[]
    */
   private array $warnings = [];
@@ -140,6 +145,7 @@ final class ShowcaseBuilder {
     }
     $langcode = trim((string) ($config->get('langcode') ?? ''))
       ?: ($root?->language()->getId() ?? $this->languageManager->getDefaultLanguage()->getId());
+    $this->langcode = $langcode;
 
     $samples = ($options['samples'] ?? TRUE) ? $this->sampleNodes($langcode, $layoutsField, $force) : [];
     $this->collectNodes();
@@ -177,10 +183,13 @@ final class ShowcaseBuilder {
       if ($this->holdsItems($bundle)) {
         array_splice($sections, 1, 0, [['label' => 'Single item', 'options' => [], 'items' => 1]]);
       }
+      // What a listing shows is chosen in a field, not in an option: all,
+      // the chosen topics, the topics of the page.
+      array_splice($sections, 1, 0, $this->fieldSections($bundle));
       foreach ($sections as $index => $section) {
-        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL);
+        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
       }
-      $result = $this->import('page/' . $bundle, $pageBundle, ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
+      $result = $this->import('page/' . $bundle, $pageBundle, $this->sampleTopics('node', $pageBundle, 1) + ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
       $page = ['bundle' => $bundle, 'sections' => count($paragraphs), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
       foreach ($result['warnings'] ?? [] as $warning) {
         $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
@@ -233,7 +242,24 @@ final class ShowcaseBuilder {
       }
     }
 
-    $summary = ['status' => 'ok', 'dry_run' => $dryRun, 'nodes' => count($nids), 'menu_links' => count($links), 'media' => count($media), 'files' => count($files), 'nids' => $nids];
+    $terms = [];
+    if ($this->entityTypeManager->hasDefinition('taxonomy_term')) {
+      foreach (array_keys($this->bundleInfo->getBundleInfo('taxonomy_term')) as $vocabulary) {
+        foreach ([1, 2] as $number) {
+          $terms += $this->entityTypeManager->getStorage('taxonomy_term')->loadByProperties(['uuid' => self::uuid("term:{$vocabulary}:{$number}")]);
+        }
+      }
+    }
+    $summary = [
+      'status' => 'ok',
+      'dry_run' => $dryRun,
+      'nodes' => count($nids),
+      'menu_links' => count($links),
+      'media' => count($media),
+      'files' => count($files),
+      'terms' => count($terms),
+      'nids' => $nids,
+    ];
     if ($dryRun) {
       return $summary;
     }
@@ -249,6 +275,9 @@ final class ShowcaseBuilder {
     }
     if ($files) {
       $this->entityTypeManager->getStorage('file')->delete($files);
+    }
+    if ($terms) {
+      $this->entityTypeManager->getStorage('taxonomy_term')->delete($terms);
     }
     return $summary;
   }
@@ -367,7 +396,7 @@ final class ShowcaseBuilder {
   /**
    * One paragraph with sample content, as import_pivot takes it.
    */
-  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index, ?int $items = NULL): array {
+  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index, ?int $items = NULL, array $fields = []): array {
     $attributes = [];
     foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
       if ($definition->getFieldStorageDefinition()->isBaseField()) {
@@ -377,6 +406,11 @@ final class ShowcaseBuilder {
       if ($value !== NULL) {
         $attributes[$name] = $value;
       }
+    }
+    if ($fields) {
+      // A choice other than the default is one that filters: it gets the
+      // sample topic the sample nodes and the showcase pages carry.
+      $attributes = $fields + $this->sampleTopics('paragraph', $bundle, 1) + $attributes;
     }
     return ['type' => $bundle, 'attributes' => $attributes] + ($options ? ['options' => $options] : []);
   }
@@ -532,6 +566,85 @@ final class ShowcaseBuilder {
   }
 
   /**
+   * One section per other value of a layout's own choice fields.
+   *
+   * A choice field is a required single-value list field (the listing type,
+   * the sorting); the style and the level of the title are not one.
+   *
+   * @return array<int, array{label: string, options: array, fields: array<string, string>}>
+   *   Sections, as sections() returns them, with the field value to set.
+   */
+  private function fieldSections(string $bundle): array {
+    $sections = [];
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
+      $storage = $definition->getFieldStorageDefinition();
+      if ($storage->isBaseField() || $definition->getType() !== 'list_string' || $storage->getCardinality() !== 1 || !$definition->isRequired() || str_contains($name, 'title')) {
+        continue;
+      }
+      $values = options_allowed_values($storage);
+      $default = (string) ($definition->getDefaultValueLiteral()[0]['value'] ?? array_key_first($values));
+      foreach ($values as $value => $valueLabel) {
+        if ((string) $value !== $default) {
+          $sections[] = [
+            'label' => $definition->getLabel() . ': ' . $valueLabel,
+            'options' => [],
+            'fields' => [$name => (string) $value],
+          ];
+        }
+      }
+    }
+    return $sections;
+  }
+
+  /**
+   * A sample term for each term field of a bundle.
+   *
+   * @return array<string, array<int, array{target_id: int}>>
+   *   Field values by field name.
+   */
+  private function sampleTopics(string $entityType, string $bundle, int $number): array {
+    if (!$this->entityTypeManager->hasDefinition('taxonomy_term')) {
+      return [];
+    }
+    $values = [];
+    foreach ($this->fieldManager->getFieldDefinitions($entityType, $bundle) as $name => $definition) {
+      if ($definition->getFieldStorageDefinition()->isBaseField() || $definition->getType() !== 'entity_reference' || $definition->getSetting('target_type') !== 'taxonomy_term') {
+        continue;
+      }
+      $vocabulary = (string) (array_key_first($definition->getSetting('handler_settings')['target_bundles'] ?? []) ?? '');
+      $tid = $vocabulary === '' ? NULL : $this->sampleTerm($vocabulary, $number);
+      if ($tid !== NULL) {
+        $values[$name] = [['target_id' => $tid]];
+      }
+    }
+    return $values;
+  }
+
+  /**
+   * A sample term of a vocabulary, made once and found again by uuid.
+   */
+  private function sampleTerm(string $vocabulary, int $number): ?int {
+    $key = "sample:{$vocabulary}:{$number}";
+    if (!array_key_exists($key, $this->terms)) {
+      $storage = $this->entityTypeManager->getStorage('taxonomy_term');
+      $label = $this->entityTypeManager->getStorage('taxonomy_vocabulary')->load($vocabulary)?->label();
+      $terms = $label === NULL ? [] : $storage->loadByProperties(['uuid' => self::uuid("term:{$vocabulary}:{$number}")]);
+      $term = reset($terms);
+      if (!$term && $label !== NULL) {
+        $term = $storage->create([
+          'vid' => $vocabulary,
+          'uuid' => self::uuid("term:{$vocabulary}:{$number}"),
+          'name' => 'Sample ' . mb_strtolower((string) $label) . ' ' . $number,
+          'langcode' => $this->langcode ?: $this->languageManager->getDefaultLanguage()->getId(),
+        ]);
+        $term->save();
+      }
+      $this->terms[$key] = $term ? (int) $term->id() : NULL;
+    }
+    return $this->terms[$key];
+  }
+
+  /**
    * Whether a layout is filled with several items of its own (cards, slides).
    */
   private function holdsItems(string $bundle): bool {
@@ -589,6 +702,9 @@ final class ShowcaseBuilder {
             $attributes[$name] = $value;
           }
         }
+        // The last sample has another topic, so a listing filtered by topic
+        // shows fewer than one that lists all.
+        $attributes = $this->sampleTopics('node', (string) $bundle, $i < self::SAMPLE_COUNT - 1 ? 1 : 2) + $attributes;
         $result = $this->import('sample/' . $bundle . '/' . ($i + 1), (string) $bundle, $attributes, [], '', $force);
         if (empty($result['nid'])) {
           $this->warnings[] = "Sample {$bundle} " . ($i + 1) . ' was not created: ' . (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
