@@ -456,8 +456,8 @@ final class ShowcaseBuilder {
           // markup itself.
           str_contains($name, 'embed_code') => '<iframe title="Sample embed" loading="lazy" srcdoc="' . htmlspecialchars(self::EMBED_PAGE, ENT_QUOTES) . '"></iframe>',
           str_contains($name, 'link_title'), str_contains($name, 'link_params'), str_contains($name, 'embed') => NULL,
-          str_contains($name, 'firstname') => 'Alex',
-          str_contains($name, 'lastname') => 'Sample ' . ($index + 1),
+          str_contains($name, 'firstname'), str_contains($name, 'first_name') => 'Alex',
+          str_contains($name, 'lastname'), str_contains($name, 'last_name') => 'Sample ' . ($index + 1),
           str_contains($name, 'anchor') => self::slug($title),
           str_contains($name, 'title') => $depth === 0 && $pretitled ? 'A title of ordinary length' : $title,
           str_contains($name, 'name') => $title,
