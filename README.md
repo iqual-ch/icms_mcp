@@ -318,7 +318,9 @@ slides) has one more section with a single item. The section's first text field 
 it shows. Sections are filled with
 sample text and three sample images drawn on the spot, so it builds on an
 environment that reaches no other host. A field that takes documents or icons
-gets three small PDFs or SVG icons, made the same way.
+gets three small PDFs or SVG icons, made the same way. A sample media of a
+type with a caption field gets a caption, so a layout that can show captions
+has one to show; sample media of an earlier run get theirs on the next run.
 
 What a listing shows is chosen in a field of the layout, not in an option: all,
 the chosen topics, the topics of the page. Each other value of such a field
