@@ -317,7 +317,8 @@ button) shows each value once. A layout that holds several items (cards,
 slides) has one more section with a single item. The section's first text field names the value
 it shows. Sections are filled with
 sample text and three sample images drawn on the spot, so it builds on an
-environment that reaches no other host.
+environment that reaches no other host. A field that takes documents or icons
+gets three small PDFs or SVG icons, made the same way.
 
 A layout that lists or references content shows nothing on an empty site.
 Every content type with fewer than three published nodes therefore gets three

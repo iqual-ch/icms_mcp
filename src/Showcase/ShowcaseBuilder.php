@@ -67,6 +67,13 @@ final class ShowcaseBuilder {
   private ?array $images = NULL;
 
   /**
+   * Sample document and icon media ids per media bundle.
+   *
+   * @var array<string, int[]>
+   */
+  private array $files = [];
+
+  /**
    * Published nodes to list or reference, per node bundle.
    *
    * @var array<string, int[]>
@@ -213,10 +220,12 @@ final class ShowcaseBuilder {
     $media = [];
     $files = [];
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
-      if ($this->entityTypeManager->hasDefinition('media')) {
-        $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $i)]);
+      foreach (['', 'document:', 'icon:'] as $kind) {
+        if ($this->entityTypeManager->hasDefinition('media')) {
+          $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $kind . $i)]);
+        }
+        $files += $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $kind . $i)]);
       }
-      $files += $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $i)]);
     }
 
     $summary = ['status' => 'ok', 'dry_run' => $dryRun, 'nodes' => count($nids), 'menu_links' => count($links), 'media' => count($media), 'files' => count($files), 'nids' => $nids];
@@ -458,7 +467,7 @@ final class ShowcaseBuilder {
 
       case 'entity_reference':
         if ($target === 'media') {
-          $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : [];
+          $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : $this->files($bundles);
           if (!$images) {
             return NULL;
           }
@@ -706,6 +715,120 @@ final class ShowcaseBuilder {
       $this->images[] = (int) $media->id();
     }
     return $this->images;
+  }
+
+  /**
+   * Sample documents or icons, for a media field that takes no photo.
+   *
+   * A document bundle (a file source) gets three small PDFs, or text files
+   * where it takes no PDF; an icon bundle (an image source that takes SVG)
+   * gets three icons. Like the images they are made here and found again by
+   * uuid.
+   *
+   * @param string[] $bundles
+   *   The media bundles the field allows.
+   *
+   * @return int[]
+   *   Media ids.
+   */
+  private function files(array $bundles): array {
+    if (!$this->entityTypeManager->hasDefinition('media_type')) {
+      return [];
+    }
+    foreach ($bundles as $bundle) {
+      if (isset($this->files[$bundle])) {
+        return $this->files[$bundle];
+      }
+      $type = $this->entityTypeManager->getStorage('media_type')->load($bundle);
+      $source = $type?->getSource()->getSourceFieldDefinition($type);
+      if ($source === NULL) {
+        continue;
+      }
+      $extensions = preg_split('/\s+/', strtolower((string) $source->getSetting('file_extensions')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+      [$kind, $extension] = match (TRUE) {
+        $type->getSource()->getPluginId() === 'image' && in_array('svg', $extensions, TRUE) => ['icon', 'svg'],
+        $type->getSource()->getPluginId() === 'file' && in_array('pdf', $extensions, TRUE) => ['document', 'pdf'],
+        $type->getSource()->getPluginId() === 'file' && in_array('txt', $extensions, TRUE) => ['document', 'txt'],
+        default => [NULL, NULL],
+      };
+      if ($kind === NULL) {
+        continue;
+      }
+      $mediaStorage = $this->entityTypeManager->getStorage('media');
+      $fileStorage = $this->entityTypeManager->getStorage('file');
+      $ids = [];
+      for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
+        $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid("media:{$kind}:{$i}")]);
+        if ($existing) {
+          $ids[] = (int) reset($existing)->id();
+          continue;
+        }
+        $data = match ($extension) {
+          'svg' => self::drawIcon($i),
+          'pdf' => self::writePdf('Sample document ' . $i),
+          default => "Sample document {$i}\n\nThis file stands in for a real download.\n",
+        };
+        $directory = 'public://icms-showcase';
+        $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+        $uri = $this->fileSystem->saveData($data, "{$directory}/sample-{$kind}-{$i}.{$extension}", FileExists::Replace);
+        $files = $fileStorage->loadByProperties(['uuid' => self::uuid("file:{$kind}:{$i}")]);
+        $file = reset($files) ?: $fileStorage->create([
+          'uuid' => self::uuid("file:{$kind}:{$i}"),
+          'uri' => $uri,
+          'status' => 1,
+        ]);
+        $file->save();
+        $media = $mediaStorage->create([
+          'bundle' => $bundle,
+          'uuid' => self::uuid("media:{$kind}:{$i}"),
+          'name' => 'Showcase sample ' . $kind . ' ' . $i,
+          'status' => 1,
+          $source->getName() => ['target_id' => $file->id()] + ($kind === 'icon' ? ['alt' => 'Sample icon ' . $i] : []),
+        ]);
+        $media->save();
+        $ids[] = (int) $media->id();
+      }
+      return $this->files[$bundle] = $ids;
+    }
+    return [];
+  }
+
+  /**
+   * A 24×24 line icon in the text colour: a circle, a square or a triangle.
+   */
+  private static function drawIcon(int $number): string {
+    $shapes = [
+      '<circle cx="12" cy="12" r="9"/>',
+      '<rect x="4" y="4" width="16" height="16" rx="2"/>',
+      '<path d="M12 3 21 20H3Z"/>',
+    ];
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">' . $shapes[($number - 1) % count($shapes)] . '</svg>';
+  }
+
+  /**
+   * A one-page PDF that shows one line of text.
+   */
+  private static function writePdf(string $text): string {
+    $stream = 'BT /F1 24 Tf 72 720 Td (' . addcslashes($text, '\\()') . ') Tj ET';
+    $objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Length ' . strlen($stream) . " >>\nstream\n" . $stream . "\nendstream",
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ];
+    $pdf = "%PDF-1.4\n";
+    $offsets = [];
+    foreach ($objects as $index => $object) {
+      $offsets[] = strlen($pdf);
+      $pdf .= ($index + 1) . " 0 obj\n" . $object . "\nendobj\n";
+    }
+    $start = strlen($pdf);
+    $pdf .= 'xref' . "\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
+    foreach ($offsets as $offset) {
+      $pdf .= sprintf("%010d 00000 n \n", $offset);
+    }
+    return $pdf . 'trailer' . "\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n" . $start . "\n%%EOF\n";
   }
 
   /**
