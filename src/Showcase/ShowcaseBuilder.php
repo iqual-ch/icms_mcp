@@ -23,7 +23,7 @@ use Drupal\node\NodeInterface;
  * Builds the component showcase `get_icms_layout_examples` reads.
  *
  * One page per layout bundle the page type allows, one section per option
- * value that changes the layout, filled with sample text and sample images,
+ * value, filled with sample text and sample images,
  * linked in the menu below the root declared in `icms_mcp.catalog_examples`.
  * Layouts that list or reference content get a few sample nodes per content
  * type, so a listing shows something before any real content exists.
@@ -238,8 +238,9 @@ final class ShowcaseBuilder {
    * single option to one of its other values, which is what the effect of
    * that value is read from. An option that only applies while a checkbox of
    * its group is on (the columns of a slider) gets that checkbox switched on
-   * with it. Colour gets one example, spacing none: a layout is not matched
-   * on either.
+   * with it. The values that change the layout come first, then the colours,
+   * then the spacings: a layout is matched on the first, and a person checks
+   * the theme on the other two.
    *
    * @return array<int, array{label: string, options: array<string, string>}>
    *   Options are strings, as blökkli stores them.
@@ -247,14 +248,16 @@ final class ShowcaseBuilder {
   public static function sections(array $definitions): array {
     ksort($definitions);
     $sections = [['label' => 'Default', 'options' => []]];
-    $colour = NULL;
+    $colours = [];
+    $spacings = [];
     foreach ($definitions as $name => $definition) {
       $name = (string) $name;
       $values = is_array($definition['values'] ?? NULL) ? $definition['values'] : [];
       $group = (string) ($definition['group'] ?? '');
-      if ($values === [] || strcasecmp($group, 'Spacing') === 0 || str_starts_with($name, 'spacing')) {
+      if ($values === []) {
         continue;
       }
+      $spacing = strcasecmp($group, 'Spacing') === 0 || str_starts_with($name, 'spacing');
       $default = self::stored($definition['default'] ?? NULL);
       $label = (string) ($definition['label'] ?? $name);
       $companions = [];
@@ -270,17 +273,18 @@ final class ShowcaseBuilder {
         }
         $valueLabel = is_bool($value) ? ($value ? 'on' : 'off') : (string) ($definition['valueLabels'][$stored] ?? $stored);
         $section = ['label' => $label . ': ' . $valueLabel, 'options' => [$name => $stored] + $companions];
-        if (($definition['displayAs'] ?? '') === 'colors') {
-          $colour ??= $section;
-          continue;
+        if ($spacing) {
+          $spacings[] = $section;
         }
-        $sections[] = $section;
+        elseif (($definition['displayAs'] ?? '') === 'colors') {
+          $colours[] = $section;
+        }
+        else {
+          $sections[] = $section;
+        }
       }
     }
-    if ($colour !== NULL) {
-      $sections[] = $colour;
-    }
-    return $sections;
+    return array_merge($sections, $colours, $spacings);
   }
 
   /**
@@ -457,9 +461,23 @@ final class ShowcaseBuilder {
         // gets the plainest one.
         $child = in_array('icms_layout_text', $bundles, TRUE) ? 'icms_layout_text' : $bundles[0];
         $count = $many && $depth === 0 && !$this->isButton($child) ? self::SAMPLE_COUNT : 1;
+        // An element with options of its own (the style of a button) shows
+        // each value once, on the elements a layout holds directly.
+        $variants = $many && $depth === 0 ? self::sections($this->catalogBuilder->optionDefinitionsForBundle($child) ?? []) : [];
+        $count = max($count, count($variants));
+        $cardinality = $definition->getFieldStorageDefinition()->getCardinality();
+        if ($cardinality > 0) {
+          $count = min($count, $cardinality);
+        }
         $children = [];
         for ($i = 0; $i < $count; $i++) {
-          $children[] = $this->paragraphSpec($child, $count > 1 ? 'Item ' . ($i + 1) : $title, [], $depth + 1, $i);
+          $options = $variants[$i]['options'] ?? [];
+          $childTitle = match (TRUE) {
+            $options !== [] => $variants[$i]['label'],
+            $count > 1 && !$this->isButton($child) => 'Item ' . ($i + 1),
+            default => $title,
+          };
+          $children[] = $this->paragraphSpec($child, $childTitle, $options, $depth + 1, $i);
         }
         return $children;
     }
