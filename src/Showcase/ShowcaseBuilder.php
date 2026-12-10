@@ -55,6 +55,8 @@ final class ShowcaseBuilder {
 
   private const IMAGE_COUNT = 3;
 
+  private const PAGE_BUNDLE = 'icms_page';
+
   private const SAMPLE_COUNT = 3;
 
   /**
@@ -731,9 +733,16 @@ final class ShowcaseBuilder {
   }
 
   /**
-   * The content type whose layouts field allows the most layout bundles.
+   * The content type of the showcase pages: the plain page, when there is one.
+   *
+   * A type with a header of its own (an event, a news article) would put that
+   * header on top of every showcase page. Without a plain page it is the type
+   * whose layouts field allows the most layout bundles.
    */
   private function pageBundle(string $layoutsField): ?string {
+    if (isset($this->fieldManager->getFieldDefinitions('node', self::PAGE_BUNDLE)[$layoutsField])) {
+      return self::PAGE_BUNDLE;
+    }
     $best = NULL;
     $most = -1;
     foreach (array_keys($this->bundleInfo->getBundleInfo('node')) as $bundle) {
