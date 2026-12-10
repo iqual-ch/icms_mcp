@@ -58,6 +58,16 @@ final class ShowcaseBuilder {
   private const PAGE_BUNDLE = 'icms_page';
 
   /**
+   * The layout that labels a section of a layout without a text of its own.
+   */
+  private const LABEL_BUNDLE = 'icms_layout_text';
+
+  /**
+   * The video a sample remote video points at (Big Buck Bunny, CC BY 3.0).
+   */
+  private const REMOTE_VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+
+  /**
    * The page a sample embed frames.
    */
   private const EMBED_PAGE = '<body style="margin:0;display:grid;place-items:center;height:100vh;font:20px sans-serif;background:#184e77;color:#fff">Sample embed</body>';
@@ -185,12 +195,20 @@ final class ShowcaseBuilder {
       }
       // What a listing shows is chosen in a field, not in an option: all,
       // the chosen topics, the topics of the page.
-      array_splice($sections, 1, 0, $this->fieldSections($bundle));
+      array_splice($sections, 1, 0, array_merge($this->fieldSections($bundle), $this->mediaSections($bundle)));
+      // A layout without a text of its own (media, a slider) cannot say which
+      // value it shows: a short text layout before it does.
+      $labelled = !$this->namesItself($bundle) && isset($paragraphBundles[self::LABEL_BUNDLE]) && $bundle !== self::LABEL_BUNDLE;
       foreach ($sections as $index => $section) {
-        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
+        if ($labelled) {
+          $paragraphs[] = ['sequence' => count($paragraphs)] + $this->labelSpec($section['label']);
+        }
+        $spec = $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
+        $spec['attributes'] = ($section['attributes'] ?? []) + $spec['attributes'];
+        $paragraphs[] = ['sequence' => count($paragraphs)] + $spec;
       }
       $result = $this->import('page/' . $bundle, $pageBundle, $this->sampleTopics('node', $pageBundle, 1) + ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
-      $page = ['bundle' => $bundle, 'sections' => count($paragraphs), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
+      $page = ['bundle' => $bundle, 'sections' => count($sections), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
       foreach ($result['warnings'] ?? [] as $warning) {
         $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
       }
@@ -234,7 +252,7 @@ final class ShowcaseBuilder {
     $media = [];
     $files = [];
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
-      foreach (['', 'document:', 'icon:'] as $kind) {
+      foreach (['', 'document:', 'icon:', 'remote-video:'] as $kind) {
         if ($this->entityTypeManager->hasDefinition('media')) {
           $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $kind . $i)]);
         }
@@ -510,6 +528,9 @@ final class ShowcaseBuilder {
       case 'entity_reference':
         if ($target === 'media') {
           $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : $this->files($bundles);
+          foreach ($images ? [] : $bundles as $bundle) {
+            $images = $images ?: $this->otherMedia((string) $bundle);
+          }
           if (!$images) {
             return NULL;
           }
@@ -594,6 +615,115 @@ final class ShowcaseBuilder {
       }
     }
     return $sections;
+  }
+
+  /**
+   * One section per other media type a layout's media field takes.
+   *
+   * The default section shows photos. A field that also takes a video or a
+   * remote video gets a section with one of each the showcase can show.
+   *
+   * @return array<int, array{label: string, options: array, attributes: array}>
+   *   Sections, as sections() returns them, with the field value to set.
+   */
+  private function mediaSections(string $bundle): array {
+    $sections = [];
+    $image = $this->imageBundle();
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
+      $types = array_keys($definition->getSetting('handler_settings')['target_bundles'] ?? []);
+      if ($definition->getFieldStorageDefinition()->isBaseField() || $definition->getSetting('target_type') !== 'media' || $image === NULL || !in_array($image, $types, TRUE)) {
+        continue;
+      }
+      foreach (array_diff($types, [$image]) as $type) {
+        $ids = $this->otherMedia((string) $type);
+        if (!$ids) {
+          continue;
+        }
+        $item = ['target_id' => $ids[0]];
+        $typeLabel = $this->entityTypeManager->getStorage('media_type')->load($type)?->label() ?? $type;
+        $single = $definition->getFieldStorageDefinition()->getCardinality() === 1;
+        $sections[] = [
+          'label' => $definition->getLabel() . ': ' . $typeLabel,
+          'options' => [],
+          'attributes' => [$name => $single ? $item : [$item]],
+        ];
+      }
+    }
+    return $sections;
+  }
+
+  /**
+   * Media of a bundle that is neither a photo, a document nor an icon.
+   *
+   * A remote video is made here, from a public video: it is the one sample
+   * that needs another host, and is left out where that host is not reached.
+   * A type the showcase cannot make (a video file) is shown with media the
+   * site already has, when it has any.
+   *
+   * @return int[]
+   *   Media ids, empty when the showcase has none to show.
+   */
+  private function otherMedia(string $bundle): array {
+    if (isset($this->files[$bundle])) {
+      return $this->files[$bundle];
+    }
+    $storage = $this->entityTypeManager->getStorage('media');
+    $type = $this->entityTypeManager->getStorage('media_type')->load($bundle);
+    $source = $type?->getSource()->getSourceFieldDefinition($type);
+    $ids = [];
+    if ($source !== NULL && str_starts_with($type->getSource()->getPluginId(), 'oembed')) {
+      $existing = $storage->loadByProperties(['uuid' => self::uuid('media:remote-video:1')]);
+      $media = reset($existing);
+      try {
+        if (!$media) {
+          $media = $storage->create([
+            'bundle' => $bundle,
+            'uuid' => self::uuid('media:remote-video:1'),
+            'name' => 'Showcase sample remote video',
+            'status' => 1,
+            $source->getName() => self::REMOTE_VIDEO,
+          ]);
+          $media->save();
+        }
+        $ids[] = (int) $media->id();
+      }
+      catch (\Throwable $e) {
+        $this->warnings[] = "The sample remote video was not created ({$e->getMessage()}): layouts show without one.";
+      }
+    }
+    elseif ($source !== NULL) {
+      $ids = array_map('intval', array_values($storage->getQuery()->accessCheck(FALSE)->condition('bundle', $bundle)->condition('status', 1)->sort('mid')->range(0, 1)->execute()));
+    }
+    return $this->files[$bundle] = $ids;
+  }
+
+  /**
+   * Whether a layout has a short text that can name the value it shows.
+   */
+  private function namesItself(string $bundle): bool {
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $definition) {
+      if ($definition->getType() === 'string' && !$definition->getFieldStorageDefinition()->isBaseField()) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * A text layout that only says which value the next section shows.
+   *
+   * The example index leaves it out: on a showcase page it lists the layouts
+   * of the page's own bundle.
+   */
+  private function labelSpec(string $label): array {
+    $attributes = [];
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', self::LABEL_BUNDLE) as $name => $definition) {
+      if (!$definition->getFieldStorageDefinition()->isBaseField() && in_array($definition->getType(), ['string', 'string_long'], TRUE) && str_contains($name, 'title') && !str_contains($name, 'pretitle') && !str_contains($name, 'subtitle')) {
+        $attributes[$name] = $label;
+        break;
+      }
+    }
+    return ['type' => self::LABEL_BUNDLE, 'attributes' => $attributes];
   }
 
   /**

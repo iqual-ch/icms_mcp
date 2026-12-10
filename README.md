@@ -327,6 +327,16 @@ and two of the three sample nodes carry a sample topic, the third another, so
 a listing filtered by topic shows two items where one that lists all shows
 three.
 
+A media field that takes more than photos gets a section per other media
+type: a remote video (a public sample video, the one sample that needs another
+host; left out where it is not reached), and a video file when the site
+already has one, since the showcase cannot make one.
+
+A layout without a short text of its own (media, a slider) cannot say which
+value a section shows. A text layout before each of its sections does. The
+example index leaves these labels out and gives their text as the `title` of
+the example after them; `ordinal` still counts them, as the public page does.
+
 A layout that lists or references content shows nothing without content it
 can list. Every content type therefore gets three published sample nodes, also
 where the site has content of its own: an event that is over is not listed

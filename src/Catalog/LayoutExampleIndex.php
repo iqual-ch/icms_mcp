@@ -33,6 +33,11 @@ final class LayoutExampleIndex {
    */
   private const OPTIONS_KEY = 'paragraphs_blokkli_data';
 
+  /**
+   * The source key prefix of a page `drush icms-mcp:showcase` generated.
+   */
+  private const SHOWCASE_PAGE_PREFIX = 'https://icms-showcase.invalid/page/';
+
   public function __construct(
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly ConfigFactoryInterface $configFactory,
@@ -148,8 +153,18 @@ final class LayoutExampleIndex {
         continue;
       }
       $pages[] = ['nid' => $nid, 'title' => (string) $page->label(), 'path' => $path, 'langcode' => $langcode, 'paragraphs' => count($rendered)];
+      // A generated showcase page shows one bundle. Another layout on it is a
+      // label: it names the section after it and is not an example itself.
+      $own = self::showcaseBundle($page);
+      $label = '';
       foreach ($rendered as $index => $view) {
         $bundle = $view->bundle();
+        if ($own !== NULL && $bundle !== $own) {
+          $label = self::firstText($view, TRUE);
+          continue;
+        }
+        $named = $label;
+        $label = '';
         if ($wanted && !in_array($bundle, $wanted, TRUE)) {
           continue;
         }
@@ -167,7 +182,7 @@ final class LayoutExampleIndex {
           'pagePath' => $path,
           'ordinal' => $index + 1,
           'siblingCount' => count($rendered),
-          'title' => self::firstText($view),
+          'title' => self::firstText($view) ?: $named,
           'children' => $this->children($view, $langcode, $definitionCache),
         ];
         $references = self::nodeReferences($view, $langcode, $anonymous);
@@ -354,9 +369,9 @@ final class LayoutExampleIndex {
   /**
    * The first short plain-text value of a paragraph, as a label for a reviewer.
    */
-  private static function firstText(FieldableEntityInterface $paragraph): string {
+  private static function firstText(FieldableEntityInterface $paragraph, bool $long = FALSE): string {
     foreach ($paragraph->getFieldDefinitions() as $name => $definition) {
-      if ($definition->getType() !== 'string' || $definition->getFieldStorageDefinition()->isBaseField()) {
+      if (!in_array($definition->getType(), $long ? ['string', 'string_long'] : ['string'], TRUE) || $definition->getFieldStorageDefinition()->isBaseField()) {
         continue;
       }
       $value = trim((string) ($paragraph->get($name)->value ?? ''));
@@ -365,6 +380,24 @@ final class LayoutExampleIndex {
       }
     }
     return '';
+  }
+
+  /**
+   * The bundle a generated showcase page shows, NULL for any other page.
+   *
+   * `drush icms-mcp:showcase` marks its pages with a source key
+   * `https://icms-showcase.invalid/page/<bundle>#<hash>`.
+   */
+  private static function showcaseBundle(NodeInterface $page): ?string {
+    foreach ($page->getFieldDefinitions() as $name => $definition) {
+      if ($definition->getType() !== 'string' || $definition->getFieldStorageDefinition()->isBaseField()) {
+        continue;
+      }
+      if (preg_match('#^' . preg_quote(self::SHOWCASE_PAGE_PREFIX, '#') . '([a-z0-9_]+)\\##', (string) ($page->get($name)->value ?? ''), $match)) {
+        return $match[1];
+      }
+    }
+    return NULL;
   }
 
   /**
