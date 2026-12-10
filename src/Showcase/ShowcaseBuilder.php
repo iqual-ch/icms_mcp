@@ -425,6 +425,14 @@ final class ShowcaseBuilder {
         $attributes[$name] = $value;
       }
     }
+    // Text set in columns only shows as columns when there is enough of it.
+    if (preg_grep('/textcolumn/i', array_keys($options))) {
+      foreach ($attributes as $name => $value) {
+        if (is_array($value) && isset($value['value'], $value['format'])) {
+          $attributes[$name]['value'] = str_repeat($value['value'], 4);
+        }
+      }
+    }
     if ($fields) {
       // A choice other than the default is one that filters: it gets the
       // sample topic the sample nodes and the showcase pages carry.
