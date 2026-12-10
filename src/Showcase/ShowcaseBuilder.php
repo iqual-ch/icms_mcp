@@ -439,6 +439,20 @@ final class ShowcaseBuilder {
         $format = $definition->getSetting('datetime_type') === 'date' ? 'Y-m-d' : 'Y-m-d\TH:i:s';
         return ['value' => gmdate($format, $start)] + ($definition->getType() === 'daterange' ? ['end_value' => gmdate($format, $start + 7200)] : []);
 
+      case 'webform':
+        // A form the site has: `contact` when there is one, else the first
+        // open form that is not a template.
+        if (!$this->entityTypeManager->hasDefinition('webform')) {
+          return NULL;
+        }
+        $webforms = array_filter(
+          $this->entityTypeManager->getStorage('webform')->loadMultiple(),
+          static fn ($webform): bool => $webform->isOpen() && !$webform->isTemplate(),
+        );
+        ksort($webforms);
+        $webform = $webforms['contact'] ?? reset($webforms);
+        return $webform ? ['target_id' => (string) $webform->id()] : NULL;
+
       case 'tablefield':
         return ['rows' => [['Item', 'Value', 'Note'], ['First', '10', 'Sample'], ['Second', '20', 'Sample'], ['Third', '30', 'Sample']]];
 
