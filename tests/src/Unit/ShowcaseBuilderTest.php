@@ -68,6 +68,16 @@ final class ShowcaseBuilderTest extends UnitTestCase {
   }
 
   /**
+   * The sample video ships with the module, as a small MP4.
+   */
+  public function testTheSampleVideoIsShipped(): void {
+    $path = dirname(__DIR__, 3) . '/resources/showcase/sample-video.mp4';
+    self::assertFileExists($path);
+    self::assertSame('ftyp', substr((string) file_get_contents($path), 4, 4));
+    self::assertLessThan(100 * 1024, filesize($path));
+  }
+
+  /**
    * A second run finds what the first one wrote.
    *
    * @covers ::uuid

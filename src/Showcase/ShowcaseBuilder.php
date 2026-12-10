@@ -33,7 +33,7 @@ use Drupal\node\NodeInterface;
  * - nodes (showcase pages and sample content) carry a source key that starts
  *   with `https://icms-showcase.invalid/`; `.invalid` is reserved (RFC 2606),
  *   so no migrated page can ever carry it;
- * - sample images, their files and the menu links have uuids derived from
+ * - sample media, their files and the menu links have uuids derived from
  *   their name, so a second run finds them instead of creating twins.
  *
  * Pages are written through `import_pivot`, the same path a migration takes,
@@ -66,6 +66,11 @@ final class ShowcaseBuilder {
    * The video a sample remote video points at (Big Buck Bunny, CC BY 3.0).
    */
   private const REMOTE_VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+
+  /**
+   * The sample video file, drawn once and shipped with the module.
+   */
+  private const VIDEO_FILE = 'resources/showcase/sample-video.mp4';
 
   /**
    * The page a sample embed frames.
@@ -252,7 +257,7 @@ final class ShowcaseBuilder {
     $media = [];
     $files = [];
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
-      foreach (['', 'document:', 'icon:', 'remote-video:'] as $kind) {
+      foreach (['', 'document:', 'icon:', 'remote-video:', 'video:'] as $kind) {
         if ($this->entityTypeManager->hasDefinition('media')) {
           $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $kind . $i)]);
         }
@@ -665,8 +670,9 @@ final class ShowcaseBuilder {
    *
    * A remote video is made here, from a public video: it is the one sample
    * that needs another host, and is left out where that host is not reached.
-   * A type the showcase cannot make (a video file) is shown with media the
-   * site already has, when it has any.
+   * A video file is the short clip the module ships. A type the showcase
+   * cannot make (audio, a video type that takes no MP4) is shown with media
+   * the site already has, when it has any.
    *
    * @return int[]
    *   Media ids, empty when the showcase has none to show.
@@ -699,10 +705,52 @@ final class ShowcaseBuilder {
         $this->warnings[] = "The sample remote video was not created ({$e->getMessage()}): layouts show without one.";
       }
     }
-    elseif ($source !== NULL) {
+    elseif ($source !== NULL && $type->getSource()->getPluginId() === 'video_file' && in_array('mp4', preg_split('/[\s,]+/', strtolower((string) $source->getSetting('file_extensions'))) ?: [], TRUE)) {
+      $ids = $this->video($bundle, $source->getName());
+    }
+    if (!$ids && $source !== NULL && !str_starts_with($type->getSource()->getPluginId(), 'oembed')) {
       $ids = array_map('intval', array_values($storage->getQuery()->accessCheck(FALSE)->condition('bundle', $bundle)->condition('status', 1)->sort('mid')->range(0, 1)->execute()));
     }
     return $this->files[$bundle] = $ids;
+  }
+
+  /**
+   * The sample video, copied from the module once and found again by uuid.
+   *
+   * Shipped rather than drawn: PHP draws no video, and a showcase must build
+   * on an environment that reaches no other host.
+   *
+   * @return int[]
+   *   The media id, empty when the video could not be made.
+   */
+  private function video(string $bundle, string $sourceField): array {
+    $mediaStorage = $this->entityTypeManager->getStorage('media');
+    $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid('media:video:1')]);
+    if ($existing) {
+      return [(int) reset($existing)->id()];
+    }
+    try {
+      $directory = 'public://icms-showcase';
+      $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+      $uri = $this->fileSystem->copy(dirname(__DIR__, 2) . '/' . self::VIDEO_FILE, "{$directory}/sample-video.mp4", FileExists::Replace);
+      $fileStorage = $this->entityTypeManager->getStorage('file');
+      $files = $fileStorage->loadByProperties(['uuid' => self::uuid('file:video:1')]);
+      $file = reset($files) ?: $fileStorage->create(['uuid' => self::uuid('file:video:1'), 'uri' => $uri, 'status' => 1]);
+      $file->save();
+      $media = $mediaStorage->create([
+        'bundle' => $bundle,
+        'uuid' => self::uuid('media:video:1'),
+        'name' => 'Showcase sample video',
+        'status' => 1,
+        $sourceField => ['target_id' => $file->id()],
+      ]);
+      $media->save();
+      return [(int) $media->id()];
+    }
+    catch (\Throwable $e) {
+      $this->warnings[] = "The sample video was not created ({$e->getMessage()}): layouts show without one.";
+      return [];
+    }
   }
 
   /**

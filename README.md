@@ -329,8 +329,9 @@ three.
 
 A media field that takes more than photos gets a section per other media
 type: a remote video (a public sample video, the one sample that needs another
-host; left out where it is not reached), and a video file when the site
-already has one, since the showcase cannot make one.
+host; left out where it is not reached), and a video file (a four-second MP4
+the module ships in `resources/showcase/`, for a video type that takes MP4;
+any other type shows media the site already has, when it has any).
 
 A layout without a short text of its own (media, a slider) cannot say which
 value a section shows. A text layout before each of its sections does. The
