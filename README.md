@@ -296,6 +296,41 @@ moves, appears, disappears or changes options. The catalog reports
 `examples.configured`.
 
 
+#### Building the showcase
+
+A project that has none yet, or has new layouts since, builds one with:
+
+```bash
+drush icms-mcp:showcase                 # build or refresh
+drush icms-mcp:showcase --bundles=icms_layout_teasers,icms_layout_cards
+drush icms-mcp:showcase-delete          # remove everything it wrote
+```
+
+It writes one page per layout bundle the page type allows, below the declared
+root (a root page at `/showcase` is created, and declared, when none is), each
+linked in the menu under the root. A page holds one section with the defaults
+and one per option value that changes the layout, each changing a single
+option; an option that only shows while a checkbox of its group is on (slider
+columns) gets that checkbox with it. Colour gets one section, spacing none. The
+section's first text field names the value it shows. Sections are filled with
+sample text and three sample images drawn on the spot, so it builds on an
+environment that reaches no other host.
+
+A layout that lists or references content shows nothing on an empty site.
+Every content type with fewer than three published nodes therefore gets three
+sample nodes (`--no-samples` skips this).
+
+Everything is marked and safe to remove: pages and sample nodes carry a source
+key under `https://icms-showcase.invalid/`, which no migrated page can have;
+sample images and menu links have uuids derived from their name. A second run
+updates what changed and leaves the rest alone, so paragraph ids and the
+`indexHash` stay stable. Pages built by hand under the same root are never
+touched, and stay in the index next to the generated ones.
+
+What a variant looks like still has to be written by a person, from the
+rendered pages, into `icms_mcp.catalog_options`.
+
+
 ## Preview pages
 
 A reviewer deciding which layout a kind of source section becomes wants to see

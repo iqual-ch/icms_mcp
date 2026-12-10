@@ -1,0 +1,758 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\icms_mcp\Showcase;
+
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityFieldManagerInterface;
+use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\File\FileExists;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
+use Drupal\Core\Menu\MenuLinkManagerInterface;
+use Drupal\Core\State\StateInterface;
+use Drupal\icms_mcp\Catalog\IcmsCatalogBuilder;
+use Drupal\icms_mcp\Catalog\LayoutExampleIndex;
+use Drupal\icms_mcp\Service\IcmsMcpOperations;
+use Drupal\node\NodeInterface;
+
+/**
+ * Builds the component showcase `get_icms_layout_examples` reads.
+ *
+ * One page per layout bundle the page type allows, one section per option
+ * value that changes the layout, filled with sample text and sample images,
+ * linked in the menu below the root declared in `icms_mcp.catalog_examples`.
+ * Layouts that list or reference content get a few sample nodes per content
+ * type, so a listing shows something before any real content exists.
+ *
+ * Everything written here is marked and can be removed again:
+ *
+ * - nodes (showcase pages and sample content) carry a source key that starts
+ *   with `https://icms-showcase.invalid/`; `.invalid` is reserved (RFC 2606),
+ *   so no migrated page can ever carry it;
+ * - sample images, their files and the menu links have uuids derived from
+ *   their name, so a second run finds them instead of creating twins.
+ *
+ * Pages are written through `import_pivot`, the same path a migration takes,
+ * so the showcase proves that path too. A page whose content did not change
+ * is left alone: its paragraph ids, and with them the index hash, stay stable
+ * across runs.
+ */
+final class ShowcaseBuilder {
+
+  /**
+   * Host of the source URL every showcase node is written with.
+   */
+  public const SOURCE_HOST = 'icms-showcase.invalid';
+
+  /**
+   * Top-level bundles that hold no content of their own to show.
+   */
+  private const SKIPPED_BUNDLES = ['blokkli_fragment', 'from_library'];
+
+  private const IMAGE_COUNT = 3;
+
+  private const SAMPLE_COUNT = 3;
+
+  /**
+   * Sample image media ids, once resolved.
+   *
+   * @var int[]|null
+   */
+  private ?array $images = NULL;
+
+  /**
+   * Published nodes to list or reference, per node bundle.
+   *
+   * @var array<string, int[]>
+   */
+  private array $nodes = [];
+
+  /**
+   * First term per vocabulary, for required term references.
+   *
+   * @var array<string, int|null>
+   */
+  private array $terms = [];
+
+  /**
+   * @var string[]
+   */
+  private array $warnings = [];
+
+  /**
+   * The photo media bundle: NULL = not looked up, '' = the site has none.
+   */
+  private ?string $imageBundle = NULL;
+
+  public function __construct(
+    private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly EntityTypeBundleInfoInterface $bundleInfo,
+    private readonly EntityFieldManagerInterface $fieldManager,
+    private readonly ConfigFactoryInterface $configFactory,
+    private readonly StateInterface $state,
+    private readonly FileSystemInterface $fileSystem,
+    private readonly LanguageManagerInterface $languageManager,
+    private readonly IcmsMcpOperations $operations,
+    private readonly IcmsCatalogBuilder $catalogBuilder,
+    private readonly LayoutExampleIndex $exampleIndex,
+    private readonly ?MenuLinkManagerInterface $menuLinkManager = NULL,
+  ) {}
+
+  /**
+   * Build or refresh the showcase.
+   *
+   * @param array $options
+   *   - `bundles` (string[]): only these layout bundles (default: all);
+   *   - `samples` (bool): create sample nodes for content types that have
+   *     fewer than three published nodes (default TRUE);
+   *   - `force` (bool): rewrite pages whose content did not change;
+   *   - `menu` (string): menu for a root link that does not exist yet.
+   */
+  public function build(array $options = []): array {
+    $this->warnings = [];
+    $only = array_values(array_filter(array_map('strval', $options['bundles'] ?? [])));
+    $force = !empty($options['force']);
+    $config = $this->configFactory->get('icms_mcp.catalog_examples');
+    $layoutsField = $this->layoutsField();
+
+    $root = $this->exampleIndex->rootNode();
+    $pageBundle = $root?->bundle() ?? $this->pageBundle($layoutsField);
+    if ($pageBundle === NULL) {
+      return ['status' => 'error', 'error' => "No content type has the layouts field '{$layoutsField}'."];
+    }
+    $langcode = trim((string) ($config->get('langcode') ?? ''))
+      ?: ($root?->language()->getId() ?? $this->languageManager->getDefaultLanguage()->getId());
+
+    $samples = ($options['samples'] ?? TRUE) ? $this->sampleNodes($langcode, $layoutsField, $force) : [];
+    $this->collectNodes();
+
+    $rootCreated = FALSE;
+    if ($root === NULL) {
+      $result = $this->import('root', $pageBundle, ['title' => 'Showcase', 'langcode' => $langcode, 'status' => TRUE], [], '/showcase', $force);
+      $root = empty($result['nid']) ? NULL : $this->entityTypeManager->getStorage('node')->load($result['nid']);
+      if (!$root instanceof NodeInterface) {
+        return ['status' => 'error', 'error' => 'The showcase root page could not be created: ' . ($result['error'] ?? $result['reason'] ?? 'unknown reason')];
+      }
+      $this->configFactory->getEditable('icms_mcp.catalog_examples')->set('root', '/showcase')->save();
+      $rootCreated = TRUE;
+    }
+    $rootAlias = \Drupal::hasService('path_alias.manager')
+      ? (string) \Drupal::service('path_alias.manager')->getAliasByPath('/node/' . $root->id(), $langcode)
+      : '/node/' . $root->id();
+    if (preg_match('#^/node/\d+$#', $rootAlias)) {
+      $rootAlias = '/showcase';
+    }
+    $rootLink = $this->rootMenuLink($root, (string) ($options['menu'] ?? '') ?: (string) ($config->get('menu') ?? ''), $langcode);
+
+    $pages = [];
+    $weight = 0;
+    $paragraphBundles = $this->bundleInfo->getBundleInfo('paragraph');
+    foreach ($this->layoutBundles($pageBundle, $layoutsField) as $bundle) {
+      if (($only && !in_array($bundle, $only, TRUE)) || !isset($paragraphBundles[$bundle])) {
+        continue;
+      }
+      $label = (string) ($paragraphBundles[$bundle]['label'] ?? $bundle);
+      $paragraphs = [];
+      foreach (self::sections($this->catalogBuilder->optionDefinitionsForBundle($bundle) ?? []) as $index => $section) {
+        $paragraphs[] = ['sequence' => $index] + $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index);
+      }
+      $result = $this->import('page/' . $bundle, $pageBundle, ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
+      $page = ['bundle' => $bundle, 'sections' => count($paragraphs), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
+      foreach ($result['warnings'] ?? [] as $warning) {
+        $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
+      }
+      if (empty($result['nid'])) {
+        $page['reason'] = (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
+      }
+      elseif ($rootLink !== NULL) {
+        $this->menuLink('page/' . $bundle, $label, (int) $result['nid'], $rootLink['menu'], $rootLink['plugin'], $weight++, $langcode);
+      }
+      $pages[] = $page;
+    }
+
+    return [
+      'status' => 'ok',
+      'root' => ['nid' => (int) $root->id(), 'path' => $rootAlias, 'created' => $rootCreated],
+      'langcode' => $langcode,
+      'pages' => $pages,
+      'samples' => $samples,
+      'images' => count($this->images ?? []),
+      'warnings' => array_values(array_unique($this->warnings)),
+    ];
+  }
+
+  /**
+   * Remove everything build() wrote: pages, sample nodes, images, menu links.
+   */
+  public function delete(bool $dryRun = FALSE): array {
+    $nodeStorage = $this->entityTypeManager->getStorage('node');
+    $nids = array_map('intval', array_values($nodeStorage->getQuery()
+      ->accessCheck(FALSE)
+      ->condition($this->sourceKeyField(), self::keyPrefix(), 'STARTS_WITH')
+      ->execute()));
+
+    $links = [];
+    if ($nids && $this->entityTypeManager->hasDefinition('menu_link_content')) {
+      $links = array_values($this->entityTypeManager->getStorage('menu_link_content')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('link.uri', array_map(static fn (int $nid): string => 'entity:node/' . $nid, $nids), 'IN')
+        ->execute());
+    }
+    $media = [];
+    $files = [];
+    for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
+      if ($this->entityTypeManager->hasDefinition('media')) {
+        $media += $this->entityTypeManager->getStorage('media')->loadByProperties(['uuid' => self::uuid('media:' . $i)]);
+      }
+      $files += $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $i)]);
+    }
+
+    $summary = ['status' => 'ok', 'dry_run' => $dryRun, 'nodes' => count($nids), 'menu_links' => count($links), 'media' => count($media), 'files' => count($files), 'nids' => $nids];
+    if ($dryRun) {
+      return $summary;
+    }
+    if ($links) {
+      $storage = $this->entityTypeManager->getStorage('menu_link_content');
+      $storage->delete($storage->loadMultiple($links));
+    }
+    foreach (array_chunk($nids, 50) as $chunk) {
+      $nodeStorage->delete($nodeStorage->loadMultiple($chunk));
+    }
+    if ($media) {
+      $this->entityTypeManager->getStorage('media')->delete($media);
+    }
+    if ($files) {
+      $this->entityTypeManager->getStorage('file')->delete($files);
+    }
+    return $summary;
+  }
+
+  /**
+   * The sections of one showcase page, from a bundle's option definitions.
+   *
+   * The first section renders with the defaults. Each further one changes a
+   * single option to one of its other values, which is what the effect of
+   * that value is read from. An option that only applies while a checkbox of
+   * its group is on (the columns of a slider) gets that checkbox switched on
+   * with it. Colour gets one example, spacing none: a layout is not matched
+   * on either.
+   *
+   * @return array<int, array{label: string, options: array<string, string>}>
+   *   Options are strings, as blökkli stores them.
+   */
+  public static function sections(array $definitions): array {
+    ksort($definitions);
+    $sections = [['label' => 'Default', 'options' => []]];
+    $colour = NULL;
+    foreach ($definitions as $name => $definition) {
+      $name = (string) $name;
+      $values = is_array($definition['values'] ?? NULL) ? $definition['values'] : [];
+      $group = (string) ($definition['group'] ?? '');
+      if ($values === [] || strcasecmp($group, 'Spacing') === 0 || str_starts_with($name, 'spacing')) {
+        continue;
+      }
+      $default = self::stored($definition['default'] ?? NULL);
+      $label = (string) ($definition['label'] ?? $name);
+      $companions = [];
+      foreach ($group !== '' ? $definitions : [] as $other => $otherDefinition) {
+        if ($other !== $name && (string) ($otherDefinition['group'] ?? '') === $group && ($otherDefinition['type'] ?? '') === 'checkbox') {
+          $companions[(string) $other] = '1';
+        }
+      }
+      foreach ($values as $value) {
+        $stored = self::stored($value);
+        if ($stored === $default || $stored === '') {
+          continue;
+        }
+        $valueLabel = is_bool($value) ? ($value ? 'on' : 'off') : (string) ($definition['valueLabels'][$stored] ?? $stored);
+        $section = ['label' => $label . ': ' . $valueLabel, 'options' => [$name => $stored] + $companions];
+        if (($definition['displayAs'] ?? '') === 'colors') {
+          $colour ??= $section;
+          continue;
+        }
+        $sections[] = $section;
+      }
+    }
+    if ($colour !== NULL) {
+      $sections[] = $colour;
+    }
+    return $sections;
+  }
+
+  /**
+   * An option value as blökkli stores it: a string, `1`/`0` for a checkbox.
+   */
+  private static function stored(mixed $value): string {
+    return is_bool($value) ? ($value ? '1' : '0') : (is_scalar($value) ? (string) $value : '');
+  }
+
+  /**
+   * The source-key prefix of everything the showcase wrote.
+   */
+  public static function keyPrefix(): string {
+    return 'https://' . self::SOURCE_HOST . '/';
+  }
+
+  /**
+   * A uuid derived from a name: the same name gives the same entity.
+   */
+  public static function uuid(string $name): string {
+    $hash = md5('icms_mcp:showcase:' . $name);
+    return sprintf('%s-%s-3%s-8%s-%s', substr($hash, 0, 8), substr($hash, 8, 4), substr($hash, 13, 3), substr($hash, 17, 3), substr($hash, 20, 12));
+  }
+
+  /**
+   * The path segment of a bundle's page (`icms_layout_text` → `icms-layout-text`).
+   */
+  public static function slug(string $bundle): string {
+    return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($bundle)), '-');
+  }
+
+  /**
+   * Write one node through import_pivot, unless it is already as planned.
+   */
+  private function import(string $name, string $bundle, array $attributes, array $paragraphs, string $alias, bool $force): array {
+    $import = ['node' => ['type' => $bundle, 'attributes' => $attributes, 'path_alias' => $alias], 'paragraphs' => $paragraphs];
+    $key = self::keyPrefix() . $name . '#' . substr(hash('sha256', (string) json_encode($import)), 0, 16);
+    if (!$force) {
+      $same = $this->entityTypeManager->getStorage('node')->getQuery()
+        ->accessCheck(FALSE)
+        ->condition('type', $bundle)
+        ->condition($this->sourceKeyField(), $key)
+        ->range(0, 1)
+        ->execute();
+      if ($same) {
+        return ['status' => 'ok', 'action' => 'unchanged', 'nid' => (int) reset($same)];
+      }
+    }
+    return $this->operations->execute('import_pivot', [
+      'pivot' => [
+        'format' => 'icms-drupal-import-handoff-v1',
+        'metadata' => ['idempotence_key' => $key, 'strategy' => 'update', 'review_decision' => 'auto_approve'],
+        'drupal_import' => $import,
+      ],
+    ]);
+  }
+
+  /**
+   * One paragraph with sample content, as import_pivot takes it.
+   */
+  private function paragraphSpec(string $bundle, string $title, array $options, int $depth, int $index): array {
+    $attributes = [];
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $name => $definition) {
+      if ($definition->getFieldStorageDefinition()->isBaseField()) {
+        continue;
+      }
+      $value = $this->sampleValue($definition, $title, $depth, $index);
+      if ($value !== NULL) {
+        $attributes[$name] = $value;
+      }
+    }
+    return ['type' => $bundle, 'attributes' => $attributes] + ($options ? ['options' => $options] : []);
+  }
+
+  /**
+   * A sample value for one field, or NULL to leave it at its default.
+   */
+  private function sampleValue(FieldDefinitionInterface $definition, string $title, int $depth, int $index): mixed {
+    $name = $definition->getName();
+    $many = $definition->getFieldStorageDefinition()->getCardinality() !== 1;
+    $target = (string) ($definition->getSetting('target_type') ?? '');
+    $bundles = array_keys($definition->getSetting('handler_settings')['target_bundles'] ?? []);
+    $pretitled = (bool) preg_grep('/pretitle/', array_keys($this->fieldManager->getFieldDefinitions((string) $definition->getTargetEntityTypeId(), (string) $definition->getTargetBundle())));
+
+    switch ($definition->getType()) {
+      case 'string':
+      case 'string_long':
+        return match (TRUE) {
+          // The first plain string of a layout is what the example index
+          // reports as its title: it names the option value shown.
+          str_contains($name, 'pretitle') => $depth === 0 ? $title : 'Showcase',
+          str_contains($name, 'subtitle') => 'A short line that supports the title',
+          str_contains($name, 'link_label') => 'Read more',
+          str_contains($name, 'link_title'), str_contains($name, 'link_params'), str_contains($name, 'embed') => NULL,
+          str_contains($name, 'firstname') => 'Alex',
+          str_contains($name, 'lastname') => 'Sample ' . ($index + 1),
+          str_contains($name, 'anchor') => self::slug($title),
+          str_contains($name, 'title') => $depth === 0 && $pretitled ? 'A title of ordinary length' : $title,
+          str_contains($name, 'name') => $title,
+          $definition->isRequired() => 'Sample ' . mb_strtolower((string) $definition->getLabel()),
+          default => NULL,
+        };
+
+      case 'text':
+      case 'text_long':
+      case 'text_with_summary':
+        $formats = $definition->getSetting('allowed_formats') ?: [];
+        return [
+          'value' => '<p>Sample text that stands in for real content. It runs over two or three lines so the layout shows how a paragraph of ordinary length sits next to its title and its media.</p>',
+          'format' => (string) (reset($formats) ?: 'basic_html'),
+        ];
+
+      case 'link':
+        $link = static fn (int $i): array => ['uri' => 'internal:/', 'title' => $i === 0 ? 'Read more' : 'Link ' . ($i + 1)];
+        return $many ? array_map($link, range(0, 2)) : $link(0);
+
+      case 'email':
+        return 'sample@example.com';
+
+      case 'telephone':
+        return '+41 44 000 00 00';
+
+      case 'address':
+        $countries = array_keys($definition->getSetting('available_countries') ?: []);
+        return ['country_code' => $countries[0] ?? 'CH', 'address_line1' => 'Sample street ' . ($index + 1), 'postal_code' => '8000', 'locality' => 'Zurich'];
+
+      case 'geolocation':
+        return ['lat' => 47.3769 + $index / 100, 'lng' => 8.5417 + $index / 100];
+
+      case 'smartdate':
+      case 'datetime':
+      case 'daterange':
+        // Next year, so a listing of upcoming dates shows it, and a fixed day
+        // of that year, so a second run plans the same page.
+        $start = (int) gmmktime(9, 0, 0, 3, 1 + 7 * $index, (int) gmdate('Y') + 1);
+        if ($definition->getType() === 'smartdate') {
+          return ['value' => $start, 'end_value' => $start + 7200, 'duration' => 120];
+        }
+        $format = $definition->getSetting('datetime_type') === 'date' ? 'Y-m-d' : 'Y-m-d\TH:i:s';
+        return ['value' => gmdate($format, $start)] + ($definition->getType() === 'daterange' ? ['end_value' => gmdate($format, $start + 7200)] : []);
+
+      case 'tablefield':
+        return ['rows' => [['Item', 'Value', 'Note'], ['First', '10', 'Sample'], ['Second', '20', 'Sample'], ['Third', '30', 'Sample']]];
+
+      case 'entity_reference':
+        if ($target === 'media') {
+          $images = $this->imageBundle() !== NULL && (!$bundles || in_array($this->imageBundle(), $bundles, TRUE)) ? $this->images() : [];
+          if (!$images) {
+            return NULL;
+          }
+          $pick = static fn (int $i): array => ['target_id' => $images[$i % count($images)]];
+          return $many ? array_map($pick, range($index, $index + 2)) : $pick($index);
+        }
+        if ($target === 'node') {
+          $nids = $this->nodesOf($bundles);
+          return $nids ? array_map(static fn (int $nid): array => ['target_id' => $nid], $many ? $nids : [$nids[0]]) : NULL;
+        }
+        if ($target === 'taxonomy_term' && $definition->isRequired()) {
+          $tid = $this->firstTerm($bundles);
+          return $tid === NULL ? NULL : [['target_id' => $tid]];
+        }
+        return NULL;
+
+      case 'entity_reference_revisions':
+        if ($target !== 'paragraph' || $depth >= 3) {
+          return NULL;
+        }
+        $existing = $this->bundleInfo->getBundleInfo('paragraph');
+        $bundles = array_values(array_filter($bundles, static fn ($bundle): bool => is_string($bundle) && isset($existing[$bundle])));
+        if (!$bundles) {
+          return NULL;
+        }
+        // A slot that takes whole layouts (the body of an accordion item)
+        // gets the plainest one.
+        $child = in_array('icms_layout_text', $bundles, TRUE) ? 'icms_layout_text' : $bundles[0];
+        $count = $many && $depth === 0 && !$this->isButton($child) ? self::SAMPLE_COUNT : 1;
+        $children = [];
+        for ($i = 0; $i < $count; $i++) {
+          $children[] = $this->paragraphSpec($child, $count > 1 ? 'Item ' . ($i + 1) : $title, [], $depth + 1, $i);
+        }
+        return $children;
+    }
+    return NULL;
+  }
+
+  /**
+   * Whether a child bundle is a link and little else: one is enough.
+   */
+  private function isButton(string $bundle): bool {
+    foreach ($this->fieldManager->getFieldDefinitions('paragraph', $bundle) as $definition) {
+      if ($definition->getType() === 'link' && $definition->isRequired()) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Sample nodes for content types that have too few to fill a listing.
+   */
+  private function sampleNodes(string $langcode, string $layoutsField, bool $force): array {
+    $created = [];
+    $key = $this->sourceKeyField();
+    foreach ($this->bundleInfo->getBundleInfo('node') as $bundle => $info) {
+      $definitions = $this->fieldManager->getFieldDefinitions('node', (string) $bundle);
+      if (!isset($definitions[$key])) {
+        continue;
+      }
+      $query = $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(FALSE)->condition('type', $bundle)->condition('status', 1);
+      $query->condition($query->orConditionGroup()->notExists($key)->condition($key, self::keyPrefix() . '%', 'NOT LIKE'));
+      if ((int) $query->count()->execute() >= self::SAMPLE_COUNT) {
+        continue;
+      }
+      for ($i = 0; $i < self::SAMPLE_COUNT; $i++) {
+        $title = 'Sample ' . mb_strtolower((string) ($info['label'] ?? $bundle)) . ' ' . ($i + 1);
+        $attributes = ['title' => $title, 'langcode' => $langcode, 'status' => TRUE];
+        foreach ($definitions as $name => $definition) {
+          if ($definition->getFieldStorageDefinition()->isBaseField() || $name === $key || $name === $layoutsField) {
+            continue;
+          }
+          // Depth 1: a node's own child paragraphs (the date of an event)
+          // get one item, and a node never references other sample nodes.
+          $value = $definition->getSetting('target_type') === 'node' ? NULL : $this->sampleValue($definition, $title, 1, $i);
+          if ($value !== NULL) {
+            $attributes[$name] = $value;
+          }
+        }
+        $result = $this->import('sample/' . $bundle . '/' . ($i + 1), (string) $bundle, $attributes, [], '', $force);
+        if (empty($result['nid'])) {
+          $this->warnings[] = "Sample {$bundle} " . ($i + 1) . ' was not created: ' . (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
+          continue;
+        }
+        $created[(string) $bundle][] = (int) $result['nid'];
+      }
+    }
+    return $created;
+  }
+
+  /**
+   * Published nodes per bundle, sample or real, for layouts that reference them.
+   */
+  private function collectNodes(): void {
+    $this->nodes = [];
+    $key = $this->sourceKeyField();
+    foreach (array_keys($this->bundleInfo->getBundleInfo('node')) as $bundle) {
+      $query = $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(FALSE)->condition('type', $bundle)->condition('status', 1);
+      if (isset($this->fieldManager->getFieldDefinitions('node', (string) $bundle)[$key])) {
+        // Never the showcase's own pages: a teaser of the page it sits on.
+        $query->condition($query->orConditionGroup()->notExists($key)->condition($key, self::keyPrefix() . 'sample/%', 'LIKE')->condition($key, self::keyPrefix() . '%', 'NOT LIKE'));
+      }
+      $this->nodes[(string) $bundle] = array_map('intval', array_values($query->sort('nid')->range(0, self::SAMPLE_COUNT)->execute()));
+    }
+  }
+
+  /**
+   * Up to three nodes of the given bundles, taking turns between bundles.
+   *
+   * @return int[]
+   */
+  private function nodesOf(array $bundles): array {
+    $pools = array_values(array_filter(array_intersect_key($this->nodes, array_flip($bundles ?: array_keys($this->nodes)))));
+    $nids = [];
+    for ($i = 0; $pools && count($nids) < self::SAMPLE_COUNT && $i < self::SAMPLE_COUNT * count($pools); $i++) {
+      $nid = $pools[$i % count($pools)][intdiv($i, count($pools))] ?? NULL;
+      if ($nid !== NULL) {
+        $nids[] = $nid;
+      }
+    }
+    return $nids;
+  }
+
+  private function firstTerm(array $vocabularies): ?int {
+    $cacheKey = implode(',', $vocabularies);
+    if (!array_key_exists($cacheKey, $this->terms)) {
+      $query = $this->entityTypeManager->getStorage('taxonomy_term')->getQuery()->accessCheck(FALSE)->sort('tid')->range(0, 1);
+      if ($vocabularies) {
+        $query->condition('vid', $vocabularies, 'IN');
+      }
+      $tids = $query->execute();
+      $this->terms[$cacheKey] = $tids ? (int) reset($tids) : NULL;
+    }
+    return $this->terms[$cacheKey];
+  }
+
+  /**
+   * The media bundle that holds a photo: an image source that takes a JPEG.
+   *
+   * An icon bundle has an image source too, but takes SVG only; `image` wins
+   * when several qualify.
+   */
+  private function imageBundle(): ?string {
+    if ($this->imageBundle !== NULL) {
+      return $this->imageBundle ?: NULL;
+    }
+    $this->imageBundle = '';
+    if (!$this->entityTypeManager->hasDefinition('media_type')) {
+      return NULL;
+    }
+    foreach ($this->entityTypeManager->getStorage('media_type')->loadMultiple() as $type) {
+      if ($type->getSource()->getPluginId() !== 'image') {
+        continue;
+      }
+      $extensions = (string) ($type->getSource()->getSourceFieldDefinition($type)?->getSetting('file_extensions') ?? '');
+      if (!in_array('jpg', preg_split('/[\s,]+/', $extensions) ?: [], TRUE)) {
+        continue;
+      }
+      if ($this->imageBundle === '' || $type->id() === 'image') {
+        $this->imageBundle = (string) $type->id();
+      }
+    }
+    return $this->imageBundle ?: NULL;
+  }
+
+  /**
+   * The sample images, drawn once and found again by uuid afterwards.
+   *
+   * Drawn here rather than downloaded: a showcase must build on an
+   * environment that reaches no other host.
+   *
+   * @return int[]
+   */
+  private function images(): array {
+    if ($this->images !== NULL) {
+      return $this->images;
+    }
+    $this->images = [];
+    $bundle = $this->imageBundle();
+    if ($bundle === NULL) {
+      return [];
+    }
+    $mediaStorage = $this->entityTypeManager->getStorage('media');
+    $type = $this->entityTypeManager->getStorage('media_type')->load($bundle);
+    $sourceField = $type->getSource()->getSourceFieldDefinition($type)?->getName();
+    for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
+      $existing = $mediaStorage->loadByProperties(['uuid' => self::uuid('media:' . $i)]);
+      if ($existing) {
+        $this->images[] = (int) reset($existing)->id();
+        continue;
+      }
+      if ($sourceField === NULL || !function_exists('imagecreatetruecolor')) {
+        $this->warnings[] = 'Sample images were not created (the image media type has no source field, or PHP has no GD): layouts show without images.';
+        return $this->images = [];
+      }
+      $directory = 'public://icms-showcase';
+      $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+      $uri = $this->fileSystem->saveData(self::drawImage($i), "{$directory}/sample-{$i}.jpg", FileExists::Replace);
+      $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uuid' => self::uuid('file:' . $i)]);
+      $file = reset($files) ?: $this->entityTypeManager->getStorage('file')->create(['uuid' => self::uuid('file:' . $i), 'uri' => $uri, 'status' => 1]);
+      $file->save();
+      $media = $mediaStorage->create([
+        'bundle' => $bundle,
+        'uuid' => self::uuid('media:' . $i),
+        'name' => 'Showcase sample ' . $i,
+        'status' => 1,
+        $sourceField => ['target_id' => $file->id(), 'alt' => 'Sample image ' . $i],
+      ]);
+      $media->save();
+      $this->images[] = (int) $media->id();
+    }
+    return $this->images;
+  }
+
+  /**
+   * A 1600×1000 JPEG: a two-colour gradient with a few shapes and a number.
+   *
+   * Not blank on purpose: a crop, a focal point and an image side are only
+   * visible on a picture that has a left, a right and a centre.
+   */
+  private static function drawImage(int $number): string {
+    $width = 1600;
+    $height = 1000;
+    $palettes = [[[24, 78, 119], [118, 200, 147]], [[157, 78, 221], [255, 158, 0]], [[214, 40, 40], [252, 191, 73]]];
+    [$from, $to] = $palettes[($number - 1) % count($palettes)];
+    $image = imagecreatetruecolor($width, $height);
+    for ($x = 0; $x < $width; $x++) {
+      $t = $x / $width;
+      $colour = imagecolorallocate($image, (int) ($from[0] + ($to[0] - $from[0]) * $t), (int) ($from[1] + ($to[1] - $from[1]) * $t), (int) ($from[2] + ($to[2] - $from[2]) * $t));
+      imageline($image, $x, 0, $x, $height, $colour);
+    }
+    $light = imagecolorallocatealpha($image, 255, 255, 255, 90);
+    imagefilledellipse($image, (int) ($width * 0.28), (int) ($height * 0.42), 520, 520, $light);
+    imagefilledrectangle($image, (int) ($width * 0.58), (int) ($height * 0.3), (int) ($width * 0.9), (int) ($height * 0.78), $light);
+    imagefilledpolygon($image, [(int) ($width * 0.42), (int) ($height * 0.9), (int) ($width * 0.56), (int) ($height * 0.52), (int) ($width * 0.7), (int) ($height * 0.9)], $light);
+    $white = imagecolorallocate($image, 255, 255, 255);
+    for ($i = 0; $i < $number; $i++) {
+      imagefilledellipse($image, 90 + $i * 70, 90, 44, 44, $white);
+    }
+    ob_start();
+    imagejpeg($image, NULL, 82);
+    imagedestroy($image);
+    return (string) ob_get_clean();
+  }
+
+  /**
+   * The layout bundles the page type allows, in label order of the field.
+   *
+   * @return string[]
+   */
+  private function layoutBundles(string $pageBundle, string $layoutsField): array {
+    $definition = $this->fieldManager->getFieldDefinitions('node', $pageBundle)[$layoutsField] ?? NULL;
+    $bundles = array_keys($definition?->getSetting('handler_settings')['target_bundles'] ?? []);
+    sort($bundles);
+    return array_values(array_diff(array_map('strval', $bundles), self::SKIPPED_BUNDLES));
+  }
+
+  /**
+   * The content type whose layouts field allows the most layout bundles.
+   */
+  private function pageBundle(string $layoutsField): ?string {
+    $best = NULL;
+    $most = -1;
+    foreach (array_keys($this->bundleInfo->getBundleInfo('node')) as $bundle) {
+      if (!isset($this->fieldManager->getFieldDefinitions('node', (string) $bundle)[$layoutsField])) {
+        continue;
+      }
+      $count = count($this->layoutBundles((string) $bundle, $layoutsField));
+      if ($count > $most) {
+        $most = $count;
+        $best = (string) $bundle;
+      }
+    }
+    return $best;
+  }
+
+  /**
+   * The root page's menu link, created when it has none.
+   *
+   * @return array{menu: string, plugin: string}|null
+   */
+  private function rootMenuLink(NodeInterface $root, string $menu, string $langcode): ?array {
+    if ($this->menuLinkManager === NULL || !$this->entityTypeManager->hasDefinition('menu_link_content')) {
+      $this->warnings[] = 'No menu links were written (menu_link_content is not installed): the pages are not indexed until they are linked below the root.';
+      return NULL;
+    }
+    $links = $this->menuLinkManager->loadLinksByRoute('entity.node.canonical', ['node' => $root->id()], $menu !== '' ? $menu : NULL);
+    $link = reset($links);
+    if ($link) {
+      return ['menu' => $link->getMenuName(), 'plugin' => $link->getPluginId()];
+    }
+    $menu = $menu !== '' ? $menu : 'main';
+    $entity = $this->menuLink('root', (string) $root->label(), (int) $root->id(), $menu, '', 50, $langcode);
+    return ['menu' => $menu, 'plugin' => $entity->getPluginId()];
+  }
+
+  /**
+   * Create or update one of the showcase's own menu links.
+   */
+  private function menuLink(string $name, string $title, int $nid, string $menu, string $parent, int $weight, string $langcode) {
+    $storage = $this->entityTypeManager->getStorage('menu_link_content');
+    $existing = $storage->loadByProperties(['uuid' => self::uuid('menu:' . $name)]);
+    $link = reset($existing) ?: $storage->create(['uuid' => self::uuid('menu:' . $name), 'langcode' => $langcode]);
+    $values = ['title' => $title, 'link' => ['uri' => 'entity:node/' . $nid], 'menu_name' => $menu, 'parent' => $parent, 'weight' => $weight, 'enabled' => TRUE];
+    $changed = $link->isNew();
+    foreach ($values as $field => $value) {
+      $current = $field === 'link' ? ['uri' => $link->get('link')->uri] : $link->get($field)->value;
+      if ($current != $value) {
+        $link->set($field, $value);
+        $changed = TRUE;
+      }
+    }
+    if ($changed) {
+      $link->save();
+    }
+    return $link;
+  }
+
+  private function sourceKeyField(): string {
+    return (string) $this->state->get('icms_mcp.source_key_field', IcmsMcpOperations::DEFAULT_SOURCE_KEY_FIELD);
+  }
+
+  private function layoutsField(): string {
+    return (string) $this->state->get('icms_mcp.layouts_field', IcmsMcpOperations::DEFAULT_LAYOUTS_FIELD);
+  }
+
+}
