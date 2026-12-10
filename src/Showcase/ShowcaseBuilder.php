@@ -57,6 +57,11 @@ final class ShowcaseBuilder {
 
   private const PAGE_BUNDLE = 'icms_page';
 
+  /**
+   * The page a sample embed frames.
+   */
+  private const EMBED_PAGE = '<body style="margin:0;display:grid;place-items:center;height:100vh;font:20px sans-serif;background:#184e77;color:#fff">Sample embed</body>';
+
   private const SAMPLE_COUNT = 3;
 
   /**
@@ -395,6 +400,9 @@ final class ShowcaseBuilder {
           str_contains($name, 'pretitle') => $depth === 0 ? $title : 'Showcase',
           str_contains($name, 'subtitle') => 'A short line that supports the title',
           str_contains($name, 'link_label') => 'Read more',
+          // An embed that needs no other host: the page it frames is in the
+          // markup itself.
+          str_contains($name, 'embed_code') => '<iframe title="Sample embed" loading="lazy" srcdoc="' . htmlspecialchars(self::EMBED_PAGE, ENT_QUOTES) . '"></iframe>',
           str_contains($name, 'link_title'), str_contains($name, 'link_params'), str_contains($name, 'embed') => NULL,
           str_contains($name, 'firstname') => 'Alex',
           str_contains($name, 'lastname') => 'Sample ' . ($index + 1),
