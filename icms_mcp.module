@@ -12,6 +12,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\node\NodeTypeInterface;
+use Drupal\search_api\Query\QueryInterface;
 use Drupal\user\Entity\Role;
 use Drupal\user\Entity\User;
 
@@ -260,4 +261,14 @@ function icms_mcp_ensure_oauth_client(): ?array {
     '@id' => ICMS_MCP_SERVICE_ACCOUNT,
   ]);
   return ['client_id' => ICMS_MCP_SERVICE_ACCOUNT, 'client_secret' => $secret];
+}
+
+/**
+ * Implements hook_search_api_query_alter().
+ *
+ * The showcase's sample nodes stay out of the site's listings and search,
+ * and the showcase's own listings show only them.
+ */
+function icms_mcp_search_api_query_alter(QueryInterface $query): void {
+  \Drupal::service('icms_mcp.showcase_listing_filter')->alter($query);
 }
