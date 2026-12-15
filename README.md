@@ -345,6 +345,15 @@ can list. Every content type therefore gets three published sample nodes, also
 where the site has content of its own: an event that is over is not listed
 (`--no-samples` skips this).
 
+The sample nodes stay in the showcase. Every Search API query leaves them out
+(the site's listings and its search), except a query for a showcase page,
+which keeps only them. A listing query does not name its page; two of its
+conditions do: a node listing leaves out the node it sits on (`nid <> …`), and
+a listing by topic names the showcase's sample terms. An event listing over
+occurrences, which leaves out no node, shows the samples only when it filters
+by a sample topic. Tag a query `icms_mcp_showcase_unfiltered` to see
+everything.
+
 Everything is marked and safe to remove: pages and sample nodes carry a source
 key under `https://icms-showcase.invalid/`, which no migrated page can have;
 sample images and menu links have uuids derived from their name. A second run
