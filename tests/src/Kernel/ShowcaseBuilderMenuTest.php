@@ -153,6 +153,45 @@ class ShowcaseBuilderMenuTest extends KernelTestBase {
   }
 
   /**
+   * What the project added to an ICMS layout gets a page in the site's group.
+   */
+  public function testProjectOptionsGetTheirOwnPage(): void {
+    // A real file: the site directory of a kernel test is virtual.
+    $schema = (string) tempnam(sys_get_temp_dir(), 'icms_mcp_schema');
+    $radios = fn(string $default, string ...$values): array => ['type' => 'radios', 'default' => $default, 'options' => array_combine($values, $values)];
+    file_put_contents($schema, json_encode([
+      self::LAYOUT => [
+        'width' => $radios('wide', 'narrow', 'wide'),
+        'frame' => $radios('round', 'none', 'round'),
+      ],
+    ]));
+    $this->config('paragraphs_blokkli.settings')->set('schema_file', $schema)->save();
+    $this->config('icms_mcp.catalog_options')->set('options', ['frame' => ['icmsValue' => 'none']])->save();
+
+    $result = $this->builder->build(['samples' => FALSE]);
+    unlink($schema);
+    $this->assertSame([], $result['warnings']);
+    $this->assertSame(['Showcase' => ['Example site' => ['Text' => [], 'Promo' => []], 'ICMS' => ['Text' => []]]], $this->tree());
+
+    $options = [];
+    foreach ($result['pages'] as $page) {
+      $node = Node::load($page['nid']);
+      foreach ($page['bundle'] === self::LAYOUT ? $node->get('field_icms_paragraphs')->referencedEntities() : [] as $paragraph) {
+        $options[$page['project'] ? 'project' : 'icms'][] = $paragraph->getAllBehaviorSettings()['paragraphs_blokkli_data'] ?? [];
+      }
+    }
+    $this->assertEquals([
+      'icms' => [['frame' => 'none'], ['width' => 'narrow', 'frame' => 'none']],
+      'project' => [[], ['frame' => 'none']],
+    ], $options);
+
+    // Both pages are examples of the layout, and a rerun leaves them alone.
+    $examples = $this->container->get('icms_mcp.layout_example_index')->childNodeIds(Node::load($result['root']['nid']));
+    $this->assertCount(3, $examples);
+    $this->assertSame(['unchanged'], array_values(array_unique(array_column($this->builder->build(['samples' => FALSE])['pages'], 'action'))));
+  }
+
+  /**
    * A page of another module joins its group, linked already or not.
    */
   public function testPageOfAnotherModule(): void {

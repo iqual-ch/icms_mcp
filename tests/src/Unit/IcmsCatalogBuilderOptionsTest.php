@@ -146,4 +146,49 @@ final class IcmsCatalogBuilderOptionsTest extends UnitTestCase {
     }
   }
 
+  /**
+   * What a project added to an ICMS layout is told apart from what ICMS ships.
+   *
+   * @covers ::splitByOrigin
+   */
+  public function testProjectOptionsAreSplitOff(): void {
+    $definitions = [
+      'cardVariant' => ['type' => 'radios', 'default' => 'text', 'values' => ['text', 'poster']],
+      'slider' => ['type' => 'checkbox', 'default' => FALSE, 'values' => [TRUE, FALSE]],
+      'quoteVariant' => ['type' => 'radios', 'default' => 'tile', 'values' => ['tile', 'slider']],
+    ];
+
+    $split = IcmsCatalogBuilder::splitByOrigin($definitions, ['cardVariant' => ['text', 'fact'], 'slider' => []]);
+    self::assertSame(['cardVariant', 'slider'], array_keys($split['icms']));
+    self::assertSame(['text'], $split['icms']['cardVariant']['values']);
+    self::assertSame([TRUE, FALSE], $split['icms']['slider']['values']);
+    self::assertSame(['cardVariant', 'quoteVariant'], array_keys($split['project']));
+    self::assertSame(['poster'], $split['project']['cardVariant']['values']);
+
+    // A layout that is not in the list is not split.
+    self::assertSame(['icms' => $definitions, 'project' => []], IcmsCatalogBuilder::splitByOrigin($definitions, NULL));
+  }
+
+  /**
+   * The value that gives the ICMS look is declared per option or bundle.
+   *
+   * @covers ::icmsLook
+   */
+  public function testIcmsLookIsDeclared(): void {
+    $definitions = [
+      'quoteVariant' => ['values' => ['tile', 'slider']],
+      'big' => ['values' => [TRUE, FALSE]],
+      'other' => ['values' => ['a']],
+    ];
+    $options = [
+      'quoteVariant' => ['icmsValue' => 'tile', 'bundles' => ['icms_layout_x' => ['icmsValue' => 'slider']]],
+      'big' => ['icmsValue' => FALSE],
+      // Not a value the option has.
+      'other' => ['icmsValue' => 'b'],
+    ];
+
+    self::assertSame(['quoteVariant' => 'slider', 'big' => '0'], IcmsCatalogBuilder::icmsLook($definitions, $options, 'icms_layout_x'));
+    self::assertSame(['quoteVariant' => 'tile', 'big' => '0'], IcmsCatalogBuilder::icmsLook($definitions, $options, 'icms_layout_y'));
+  }
+
 }

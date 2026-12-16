@@ -325,6 +325,22 @@ gets three small PDFs or SVG icons, made the same way. A sample media of a
 type with a caption field gets a caption, so a layout that can show captions
 has one to show; sample media of an earlier run get theirs on the next run.
 
+An option, or a value of an option, that the project added to an ICMS layout is
+not on the page of that layout. The layout then has a second page, linked in the
+site's sub-menu, with a section for the defaults and one per value the project
+added. What ICMS ships is listed in `resources/icms-options.yml`: update it when
+ICMS gets a new option. Options of an element inside a layout are not split.
+
+When the added option defaults to a look of the project, name the value that
+shows the layout as ICMS ships it. The sections of the ICMS page get that value:
+
+```yaml
+# icms_mcp.catalog_options
+options:
+  quoteVariant:
+    icmsValue: slider     # or below bundles.<bundle>, for one layout only
+```
+
 A module that adds a showcase page of its own after the command gives it a
 source key `https://icms-showcase.invalid/page/<name>#<hash>` and links it with
 `ShowcaseBuilder::linkPage()`, which picks the sub-menu by that name.

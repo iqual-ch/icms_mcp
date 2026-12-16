@@ -406,14 +406,15 @@ final class LayoutExampleIndex {
    * The bundle a generated showcase page shows, NULL for any other page.
    *
    * `drush icms-mcp:showcase` marks its pages with a source key
-   * `https://icms-showcase.invalid/page/<bundle>#<hash>`.
+   * `https://icms-showcase.invalid/page/<bundle>#<hash>`, and the page with the
+   * options a project added to an ICMS layout with `page/<bundle>/project#…`.
    */
   public static function showcaseBundle(NodeInterface $page): ?string {
     foreach ($page->getFieldDefinitions() as $name => $definition) {
       if ($definition->getType() !== 'string' || $definition->getFieldStorageDefinition()->isBaseField()) {
         continue;
       }
-      if (preg_match('#^' . preg_quote(self::SHOWCASE_PAGE_PREFIX, '#') . '([a-z0-9_]+)\\##', (string) ($page->get($name)->value ?? ''), $match)) {
+      if (preg_match('#^' . preg_quote(self::SHOWCASE_PAGE_PREFIX, '#') . '([a-z0-9_]+)(?:/project)?\\##', (string) ($page->get($name)->value ?? ''), $match)) {
         return $match[1];
       }
     }
