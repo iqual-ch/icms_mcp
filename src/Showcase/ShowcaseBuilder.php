@@ -26,7 +26,8 @@ use Drupal\node\NodeInterface;
  *
  * One page per layout bundle the page type allows, one section per option
  * value, filled with sample text and sample images,
- * linked in the menu below the root declared in `icms_mcp.catalog_examples`.
+ * linked in the menu below the root declared in `icms_mcp.catalog_examples`,
+ * in one sub-menu for the site's own layouts and one for those of ICMS.
  * Layouts that list or reference content get a few sample nodes per content
  * type, so a listing shows something before any real content exists.
  *
@@ -82,6 +83,11 @@ final class ShowcaseBuilder {
   private const EMBED_PAGE = '<body style="margin:0;display:grid;place-items:center;height:100vh;font:20px sans-serif;background:#184e77;color:#fff">Sample embed</body>';
 
   private const SAMPLE_COUNT = 3;
+
+  /**
+   * Start of the layout bundles that come with ICMS; all others are the site's.
+   */
+  private const PRODUCT_PREFIXES = ['icms_', 'blokkli_'];
 
   /**
    * Sample image media ids, once resolved.
@@ -229,7 +235,7 @@ final class ShowcaseBuilder {
         $page['reason'] = (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
       }
       elseif ($rootLink !== NULL) {
-        $this->menuLink('page/' . $bundle, $label, (int) $result['nid'], $rootLink['menu'], $rootLink['plugin'], $weight++, $langcode);
+        $this->menuLink('page/' . $bundle, $label, 'entity:node/' . $result['nid'], $rootLink['menu'], $this->groupPlugin($bundle, $rootLink, $langcode), $weight++, $langcode);
       }
       $pages[] = $page;
     }
@@ -244,6 +250,40 @@ final class ShowcaseBuilder {
       'images' => count($this->images ?? []),
       'warnings' => array_values(array_unique($this->warnings)),
     ];
+  }
+
+  /**
+   * Link a showcase page another module made in the sub-menu it belongs to.
+   *
+   * For a module that adds pages after `icms-mcp:showcase`. The name in the
+   * page's source key (`page/<name>#<hash>`) decides the sub-menu, as the
+   * bundle does for a generated page. A link the page already has directly
+   * below the root is moved, one somewhere else is left alone.
+   *
+   * @param \Drupal\node\NodeInterface $page
+   *   The page, saved with a source key of the showcase.
+   * @param int $weight
+   *   Position in the sub-menu; generated pages count up from 0.
+   */
+  public function linkPage(NodeInterface $page, int $weight = 100): void {
+    $name = LayoutExampleIndex::showcaseBundle($page);
+    $root = $this->exampleIndex->rootNode();
+    if ($name === NULL || $root === NULL || $this->menuLinkManager === NULL || !$this->entityTypeManager->hasDefinition('menu_link_content')) {
+      return;
+    }
+    $langcode = $page->language()->getId();
+    $rootLink = $this->rootMenuLink($root, (string) ($this->configFactory->get('icms_mcp.catalog_examples')->get('menu') ?? ''), $langcode);
+    $group = $this->groupPlugin($name, $rootLink, $langcode);
+    $uri = 'entity:node/' . $page->id();
+    $links = $this->entityTypeManager->getStorage('menu_link_content')->loadByProperties(['link.uri' => $uri, 'menu_name' => $rootLink['menu']]);
+    if (!$links) {
+      $this->menuLink('page/' . $name, (string) $page->label(), $uri, $rootLink['menu'], $group, $weight, $langcode);
+    }
+    foreach ($links as $link) {
+      if ($link->getParentId() === $rootLink['plugin']) {
+        $link->set('parent', $group)->save();
+      }
+    }
   }
 
   /**
@@ -263,6 +303,9 @@ final class ShowcaseBuilder {
         ->condition('link.uri', array_map(static fn (int $nid): string => 'entity:node/' . $nid, $nids), 'IN')
         ->execute());
     }
+    $groups = $this->entityTypeManager->hasDefinition('menu_link_content')
+      ? $this->entityTypeManager->getStorage('menu_link_content')->loadByProperties(['uuid' => [self::uuid('menu:group/project'), self::uuid('menu:group/icms')]])
+      : [];
     $media = [];
     $files = [];
     for ($i = 1; $i <= self::IMAGE_COUNT; $i++) {
@@ -286,7 +329,7 @@ final class ShowcaseBuilder {
       'status' => 'ok',
       'dry_run' => $dryRun,
       'nodes' => count($nids),
-      'menu_links' => count($links),
+      'menu_links' => count($links) + count($groups),
       'media' => count($media),
       'files' => count($files),
       'terms' => count($terms),
@@ -294,6 +337,11 @@ final class ShowcaseBuilder {
     ];
     if ($dryRun) {
       return $summary;
+    }
+    if ($groups) {
+      // On their own and first: deleting a link moves its children up, which
+      // fails for children deleted in the same call.
+      $this->entityTypeManager->getStorage('menu_link_content')->delete($groups);
     }
     if ($links) {
       $storage = $this->entityTypeManager->getStorage('menu_link_content');
@@ -1332,18 +1380,37 @@ final class ShowcaseBuilder {
       return ['menu' => $link->getMenuName(), 'plugin' => $link->getPluginId()];
     }
     $menu = $menu !== '' ? $menu : 'main';
-    $entity = $this->menuLink('root', (string) $root->label(), (int) $root->id(), $menu, '', 50, $langcode);
+    $entity = $this->menuLink('root', (string) $root->label(), 'entity:node/' . $root->id(), $menu, '', 50, $langcode);
     return ['menu' => $menu, 'plugin' => $entity->getPluginId()];
+  }
+
+  /**
+   * The sub-menu of a page: the site's own layouts first, then those of ICMS.
+   *
+   * @param string $name
+   *   The layout bundle, or the name of a page another module made.
+   * @param array{menu: string, plugin: string} $rootLink
+   *   The root page's menu link.
+   * @param string $langcode
+   *   The language of the link.
+   *
+   * @return string
+   *   The plugin id of the sub-menu's link, which has no page of its own.
+   */
+  private function groupPlugin(string $name, array $rootLink, string $langcode): string {
+    $isProduct = (bool) array_filter(self::PRODUCT_PREFIXES, static fn (string $prefix): bool => str_starts_with($name, $prefix));
+    $title = $isProduct ? 'ICMS' : ((string) $this->configFactory->get('system.site')->get('name') ?: 'Project');
+    return $this->menuLink('group/' . ($isProduct ? 'icms' : 'project'), $title, 'route:<nolink>', $rootLink['menu'], $rootLink['plugin'], $isProduct ? 1 : 0, $langcode)->getPluginId();
   }
 
   /**
    * Create or update one of the showcase's own menu links.
    */
-  private function menuLink(string $name, string $title, int $nid, string $menu, string $parent, int $weight, string $langcode) {
+  private function menuLink(string $name, string $title, string $uri, string $menu, string $parent, int $weight, string $langcode) {
     $storage = $this->entityTypeManager->getStorage('menu_link_content');
     $existing = $storage->loadByProperties(['uuid' => self::uuid('menu:' . $name)]);
     $link = reset($existing) ?: $storage->create(['uuid' => self::uuid('menu:' . $name), 'langcode' => $langcode]);
-    $values = ['title' => $title, 'link' => ['uri' => 'entity:node/' . $nid], 'menu_name' => $menu, 'parent' => $parent, 'weight' => $weight, 'enabled' => TRUE];
+    $values = ['title' => $title, 'link' => ['uri' => $uri], 'menu_name' => $menu, 'parent' => $parent, 'weight' => $weight, 'enabled' => TRUE];
     $changed = $link->isNew();
     foreach ($values as $field => $value) {
       $current = $field === 'link' ? ['uri' => $link->get('link')->uri] : $link->get($field)->value;
