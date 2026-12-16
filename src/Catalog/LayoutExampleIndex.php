@@ -38,6 +38,11 @@ final class LayoutExampleIndex {
    */
   private const SHOWCASE_PAGE_PREFIX = 'https://icms-showcase.invalid/page/';
 
+  /**
+   * The source key prefix of a generated root page.
+   */
+  private const SHOWCASE_ROOT_PREFIX = 'https://icms-showcase.invalid/root#';
+
   public function __construct(
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly ConfigFactoryInterface $configFactory,
@@ -101,7 +106,7 @@ final class LayoutExampleIndex {
     $wanted = array_values(array_filter(array_map('strval', $bundles)));
 
     $nids = [(int) $root->id()];
-    foreach ($this->menuDescendants($root, (string) ($config->get('menu') ?? ''), (int) ($config->get('max_depth') ?? 3)) as $nid) {
+    foreach ($this->childNodeIds($root) as $nid) {
       if (!in_array($nid, $nids, TRUE)) {
         $nids[] = $nid;
       }
@@ -133,6 +138,10 @@ final class LayoutExampleIndex {
         continue;
       }
       if (!$page->hasField($layoutsField)) {
+        continue;
+      }
+      // A generated root only lists the pages below it: no example.
+      if (self::isShowcaseRoot($page)) {
         continue;
       }
       $alias = $aliasManager !== NULL ? (string) $aliasManager->getAliasByPath('/node/' . $nid, $langcode) : '/node/' . $nid;
@@ -233,6 +242,17 @@ final class LayoutExampleIndex {
     }
     $node = $storage->load((int) $m[1]);
     return $node instanceof NodeInterface ? $node : NULL;
+  }
+
+  /**
+   * Node ids of the showcase pages: below the root in the configured menu.
+   *
+   * @return int[]
+   *   The ids, in menu order.
+   */
+  public function childNodeIds(NodeInterface $root): array {
+    $config = $this->configFactory->get('icms_mcp.catalog_examples');
+    return $this->menuDescendants($root, (string) ($config->get('menu') ?? ''), (int) ($config->get('max_depth') ?? 3));
   }
 
   /**
@@ -388,7 +408,7 @@ final class LayoutExampleIndex {
    * `drush icms-mcp:showcase` marks its pages with a source key
    * `https://icms-showcase.invalid/page/<bundle>#<hash>`.
    */
-  private static function showcaseBundle(NodeInterface $page): ?string {
+  public static function showcaseBundle(NodeInterface $page): ?string {
     foreach ($page->getFieldDefinitions() as $name => $definition) {
       if ($definition->getType() !== 'string' || $definition->getFieldStorageDefinition()->isBaseField()) {
         continue;
@@ -398,6 +418,19 @@ final class LayoutExampleIndex {
       }
     }
     return NULL;
+  }
+
+  /**
+   * Whether a page is the root `drush icms-mcp:showcase` generated.
+   */
+  private static function isShowcaseRoot(NodeInterface $page): bool {
+    foreach ($page->getFieldDefinitions() as $name => $definition) {
+      if ($definition->getType() === 'string' && !$definition->getFieldStorageDefinition()->isBaseField()
+        && str_starts_with((string) ($page->get($name)->value ?? ''), self::SHOWCASE_ROOT_PREFIX)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**

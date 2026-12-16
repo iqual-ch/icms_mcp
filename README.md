@@ -322,6 +322,14 @@ gets three small PDFs or SVG icons, made the same way. A sample media of a
 type with a caption field gets a caption, so a layout that can show captions
 has one to show; sample media of an earlier run get theirs on the next run.
 
+A root page the command created lists every published page below it in the
+menu, hand-built ones too, each with a link and, for a generated page, the
+component's description from the catalog. The list is rewritten when a page is
+added, renamed or removed or a description changes; that replaces what was
+edited on the root page. It is not part of the example index. A page added
+after the command ran is listed on the next run. A root page built by hand is
+left as it is.
+
 What a listing shows is chosen in a field of the layout, not in an option: all,
 the chosen topics, the topics of the page. Each other value of such a field
 (a required list field with one value) gets a section too. The showcase pages
