@@ -308,7 +308,10 @@ drush icms-mcp:showcase-delete          # remove everything it wrote
 
 It writes one page per layout bundle the page type allows, below the declared
 root (a root page at `/showcase` is created, and declared, when none is), each
-linked in the menu under the root. A page holds one section with the defaults
+linked in the menu under the root, in one of two sub-menus: first the site's own
+layouts, named after the site, then "ICMS" with the layouts whose machine name
+starts with `icms_` or `blokkli_`. The sub-menus have no page of their own and
+take one of the `max_depth` levels. A page holds one section with the defaults
 and one per other option value, each changing a single option; an option that
 only shows while a checkbox of its group is on (slider columns) gets that
 checkbox with it. The values that change the layout come first, then every
@@ -321,6 +324,10 @@ environment that reaches no other host. A field that takes documents or icons
 gets three small PDFs or SVG icons, made the same way. A sample media of a
 type with a caption field gets a caption, so a layout that can show captions
 has one to show; sample media of an earlier run get theirs on the next run.
+
+A module that adds a showcase page of its own after the command gives it a
+source key `https://icms-showcase.invalid/page/<name>#<hash>` and links it with
+`ShowcaseBuilder::linkPage()`, which picks the sub-menu by that name.
 
 A root page the command created lists every published page below it in the
 menu, hand-built ones too, each with a link and, for a generated page, the
