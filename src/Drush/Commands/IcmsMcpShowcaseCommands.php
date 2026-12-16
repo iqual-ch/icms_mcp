@@ -51,7 +51,7 @@ final class IcmsMcpShowcaseCommands extends DrushCommands {
     foreach ($result['warnings'] as $warning) {
       $this->logger()->warning($warning);
     }
-    $this->output()->writeln(sprintf('Showcase root: %s (node %d, %s), %d sample images.', $result['root']['path'], $result['root']['nid'], $result['langcode'], $result['images']));
+    $this->output()->writeln(sprintf('Showcase root: %s (node %d, %s), %d sample images, list of pages %s.', $result['root']['path'], $result['root']['nid'], $result['langcode'], $result['images'], $result['root']['summary']));
     if ($result['root']['created']) {
       $this->output()->writeln('The root was created and icms_mcp.catalog_examples now points to it: export the configuration.');
     }

@@ -1209,6 +1209,13 @@ final class IcmsCatalogBuilder {
   }
 
   /**
+   * The one-line editorial summary of a bundle, empty when none is declared.
+   */
+  public function bundleSummary(string $entityType, string $bundle): string {
+    return trim((string) ($this->descriptions()[$entityType][$bundle]['summary'] ?? ''));
+  }
+
+  /**
    * An option value as the string key effects and labels are filed under.
    */
   public static function optionValueKey(mixed $value): string {

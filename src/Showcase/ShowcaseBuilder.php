@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\icms_mcp\Showcase;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
@@ -36,6 +37,8 @@ use Drupal\node\NodeInterface;
  *   so no migrated page can ever carry it;
  * - sample media, their files and the menu links have uuids derived from
  *   their name, so a second run finds them instead of creating twins.
+ *
+ * The root page, when it was created here, lists the pages with links.
  *
  * Pages are written through `import_pivot`, the same path a migration takes,
  * so the showcase proves that path too. A page whose content did not change
@@ -230,10 +233,11 @@ final class ShowcaseBuilder {
       }
       $pages[] = $page;
     }
+    $summary = $this->writeSummary($root, $rootAlias, $layoutsField, $langcode, $force);
 
     return [
       'status' => 'ok',
-      'root' => ['nid' => (int) $root->id(), 'path' => $rootAlias, 'created' => $rootCreated],
+      'root' => ['nid' => (int) $root->id(), 'path' => $rootAlias, 'created' => $rootCreated, 'summary' => $summary],
       'langcode' => $langcode,
       'pages' => $pages,
       'samples' => $samples,
@@ -785,6 +789,73 @@ final class ShowcaseBuilder {
       }
     }
     return ['type' => self::LABEL_BUNDLE, 'attributes' => $attributes];
+  }
+
+  /**
+   * Fill the root page with a linked list of the pages below it in the menu.
+   *
+   * Only a root this class created: a page built by hand keeps its content.
+   *
+   * @param \Drupal\node\NodeInterface $root
+   *   The root page.
+   * @param string $alias
+   *   The path alias of the root page.
+   * @param string $layoutsField
+   *   The node field holding the layout paragraphs.
+   * @param string $langcode
+   *   The language the showcase is written in.
+   * @param bool $force
+   *   Rewrite the page when nothing changed.
+   *
+   * @return string
+   *   What happened to the root page, `skipped` when it gets no summary.
+   */
+  private function writeSummary(NodeInterface $root, string $alias, string $layoutsField, string $langcode, bool $force): string {
+    $keyField = $this->sourceKeyField();
+    $key = $root->hasField($keyField) ? (string) $root->get($keyField)->value : '';
+    if (!str_starts_with($key, self::keyPrefix() . 'root#')) {
+      return 'skipped';
+    }
+    $textField = NULL;
+    if (in_array(self::LABEL_BUNDLE, $this->layoutBundles($root->bundle(), $layoutsField), TRUE)) {
+      foreach ($this->fieldManager->getFieldDefinitions('paragraph', self::LABEL_BUNDLE) as $name => $definition) {
+        if (!$definition->getFieldStorageDefinition()->isBaseField() && $definition->getType() === 'text_long') {
+          $textField = $name;
+          $formats = $definition->getSetting('allowed_formats') ?: [];
+          break;
+        }
+      }
+    }
+    if ($textField === NULL) {
+      // No text layout on this content type to hold the list.
+      return 'skipped';
+    }
+
+    $items = '';
+    foreach ($this->entityTypeManager->getStorage('node')->loadMultiple($this->exampleIndex->childNodeIds($root)) as $node) {
+      $page = $node->hasTranslation($langcode) ? $node->getTranslation($langcode) : $node;
+      if (!$page->isPublished()) {
+        continue;
+      }
+      $bundle = LayoutExampleIndex::showcaseBundle($page);
+      $description = $bundle === NULL ? '' : $this->catalogBuilder->bundleSummary('paragraph', $bundle);
+      // An entity link, as the editor writes one: the text format turns it
+      // into the alias of the page.
+      $items .= sprintf(
+        '<li><a href="/node/%d" data-entity-type="node" data-entity-uuid="%s" data-entity-substitution="canonical">%s</a>%s</li>',
+        $page->id(), $page->uuid(), Html::escape((string) $page->label()), $description === '' ? '' : ': ' . Html::escape($description),
+      );
+    }
+    if ($items === '') {
+      return 'skipped';
+    }
+    $spec = $this->labelSpec('All pages');
+    $spec['attributes'][$textField] = ['value' => '<ul>' . $items . '</ul>', 'format' => (string) (reset($formats) ?: 'basic_html')];
+    $result = $this->import('root', $root->bundle(), ['title' => (string) $root->label(), 'langcode' => $langcode, 'status' => TRUE], [['sequence' => 0] + $spec], $alias, $force);
+    if (empty($result['nid'])) {
+      $this->warnings[] = 'The root page could not be updated: ' . ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
+    }
+    return (string) ($result['action'] ?? $result['status'] ?? 'error');
   }
 
   /**
