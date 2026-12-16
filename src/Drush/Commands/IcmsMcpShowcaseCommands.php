@@ -46,7 +46,7 @@ final class IcmsMcpShowcaseCommands extends DrushCommands {
       $this->output()->writeln(sprintf('Sample content  %-34s %d nodes', $bundle, count($nids)));
     }
     foreach ($result['pages'] as $page) {
-      $this->output()->writeln(sprintf('%-15s %-34s %2d sections%s', $page['action'], $page['bundle'], $page['sections'], isset($page['reason']) ? '  ' . $page['reason'] : ''));
+      $this->output()->writeln(sprintf('%-15s %-34s %2d sections%s', $page['action'], $page['bundle'] . ($page['project'] ? ' (project)' : ''), $page['sections'], isset($page['reason']) ? '  ' . $page['reason'] : ''));
     }
     foreach ($result['warnings'] as $warning) {
       $this->logger()->warning($warning);

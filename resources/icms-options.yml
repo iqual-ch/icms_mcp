@@ -1,0 +1,186 @@
+# The blökkli options each ICMS layout has out of the box (ICMS 1.7).
+#
+# The showcase compares the site's blökkli schema with this list: an option, or
+# a value of an option, that a layout has but that is not listed here was added
+# by the project. It is shown on a page of its own, next to the project's own
+# layouts. A layout not listed here is never split.
+#
+# Update this list when ICMS adds an option: until then a site that has the
+# update shows it as its own. `[]` = a checkbox or a number, which has no list
+# of values.
+layouts:
+  icms_layout_2_col_text_elements:
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_call_to_action:
+    alignHorizontalFull: [center, left, right]
+    callToActionVariant: [default, feature, fullwidth]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_cards:
+    alignHorizontalFull: [center, left, right]
+    cardVariant: [fact, feature, spotlight, text]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_collapsible:
+    alignHorizontalFull: [center, left, right]
+    collapsibleVariant: [accordion, carousel, tabs]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_contact:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_downloads:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_event:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    display: [calendar, grid]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_faq:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_gallery:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_hero_image:
+    alignHorizontalFull: [center, left, right]
+    colorMode: [dark, light, none]
+    imageAlignment: [bottom, center, top]
+    textShadow: [dark, darker, light, none]
+  icms_layout_iframe:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    width: [medium, narrow, wide]
+  icms_layout_link_lists:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_listing:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    slider: []
+    sliderColumns: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_location:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    slider: []
+    sliderColumns: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_media:
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    showCaptions: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    width: [medium, narrow, wide]
+  icms_layout_news:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    slider: []
+    sliderColumns: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_partnerships:
+    alignHorizontalReduced: [left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_people:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    slider: []
+    sliderColumns: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_table:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_team:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_teasers:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    slider: []
+    sliderColumns: []
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    teaserVariant: [feature, flipTeaser, simple, spotlight, teaser, text]
+  icms_layout_testimonial:
+    alignHorizontalReduced: [left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_testimonials:
+    alignHorizontalReduced: [left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_text:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    textColumns: [one, three, two]
+    width: [medium, narrow, wide]
+  icms_layout_text_image_intro:
+    alignHorizontalReduced: [left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_text_media:
+    alignHorizontalReduced: [left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+    width: [medium, narrow, wide]
+  icms_layout_textcol_iconlist:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    imageFormat: [auto, landscape, portrait]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_timeline:
+    alignHorizontalFull: [center, left, right]
+    colorScheme: [accent, dark, light, none]
+    spacingBottom: [large, none, small]
+    spacingTop: [large, none, small]
+  icms_layout_anchor: {}
+  icms_layout_anchor_navigation: {}

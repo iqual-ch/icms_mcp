@@ -27,7 +27,8 @@ use Drupal\node\NodeInterface;
  * One page per layout bundle the page type allows, one section per option
  * value, filled with sample text and sample images,
  * linked in the menu below the root declared in `icms_mcp.catalog_examples`,
- * in one sub-menu for the site's own layouts and one for those of ICMS.
+ * in one sub-menu for the site's own layouts and one for those of ICMS. The
+ * options a project added to an ICMS layout get a page with the former.
  * Layouts that list or reference content get a few sample nodes per content
  * type, so a listing shows something before any real content exists.
  *
@@ -205,8 +206,8 @@ final class ShowcaseBuilder {
         continue;
       }
       $label = (string) ($paragraphBundles[$bundle]['label'] ?? $bundle);
-      $paragraphs = [];
-      $sections = self::sections($this->catalogBuilder->optionDefinitionsForBundle($bundle) ?? []);
+      $definitions = $this->catalogBuilder->optionDefinitionsByOrigin($bundle);
+      $sections = self::sections($definitions['icms']);
       // A layout that holds several items looks different with one: a slider
       // has nothing to slide, a row of cards is a single card.
       if ($this->holdsItems($bundle)) {
@@ -215,29 +216,30 @@ final class ShowcaseBuilder {
       // What a listing shows is chosen in a field, not in an option: all,
       // the chosen topics, the topics of the page.
       array_splice($sections, 1, 0, array_merge($this->fieldSections($bundle), $this->mediaSections($bundle)));
-      // A layout without a text of its own (media, a slider) cannot say which
-      // value it shows: a short text layout before it does.
-      $labelled = !$this->namesItself($bundle) && isset($paragraphBundles[self::LABEL_BUNDLE]) && $bundle !== self::LABEL_BUNDLE;
       foreach ($sections as $index => $section) {
-        if ($labelled) {
-          $paragraphs[] = ['sequence' => count($paragraphs)] + $this->labelSpec($section['label']);
+        $sections[$index]['options'] += $definitions['icmsLook'];
+      }
+      $variants = ['page/' . $bundle => [$sections, $bundle, '']];
+      // What the project added to a layout of ICMS is shown with the layouts
+      // of the project.
+      if ($definitions['project']) {
+        $variants['page/' . $bundle . '/project'] = [self::sections($definitions['project']), '', '-project'];
+      }
+      foreach ($variants as $name => [$sections, $group, $suffix]) {
+        $paragraphs = $this->sectionSpecs($bundle, $sections);
+        $result = $this->import($name, $pageBundle, $this->sampleTopics('node', $pageBundle, 1) + ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle) . $suffix, $force);
+        $page = ['bundle' => $bundle, 'project' => $suffix !== '', 'sections' => count($sections), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
+        foreach ($result['warnings'] ?? [] as $warning) {
+          $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
         }
-        $spec = $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
-        $spec['attributes'] = ($section['attributes'] ?? []) + $spec['attributes'];
-        $paragraphs[] = ['sequence' => count($paragraphs)] + $spec;
+        if (empty($result['nid'])) {
+          $page['reason'] = (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
+        }
+        elseif ($rootLink !== NULL) {
+          $this->menuLink($name, $label, 'entity:node/' . $result['nid'], $rootLink['menu'], $this->groupPlugin($group, $rootLink, $langcode), $weight++, $langcode);
+        }
+        $pages[] = $page;
       }
-      $result = $this->import('page/' . $bundle, $pageBundle, $this->sampleTopics('node', $pageBundle, 1) + ['title' => $label, 'langcode' => $langcode, 'status' => TRUE], $paragraphs, rtrim($rootAlias, '/') . '/' . self::slug($bundle), $force);
-      $page = ['bundle' => $bundle, 'sections' => count($sections), 'action' => $result['action'] ?? $result['status'] ?? 'error', 'nid' => $result['nid'] ?? NULL];
-      foreach ($result['warnings'] ?? [] as $warning) {
-        $this->warnings[] = "{$bundle}: " . (is_array($warning) ? (string) ($warning['message'] ?? json_encode($warning)) : (string) $warning);
-      }
-      if (empty($result['nid'])) {
-        $page['reason'] = (string) ($result['error'] ?? $result['reason'] ?? json_encode($result['issues'] ?? []));
-      }
-      elseif ($rootLink !== NULL) {
-        $this->menuLink('page/' . $bundle, $label, 'entity:node/' . $result['nid'], $rootLink['menu'], $this->groupPlugin($bundle, $rootLink, $langcode), $weight++, $langcode);
-      }
-      $pages[] = $page;
     }
     $summary = $this->writeSummary($root, $rootAlias, $layoutsField, $langcode, $force);
 
@@ -250,6 +252,25 @@ final class ShowcaseBuilder {
       'images' => count($this->images ?? []),
       'warnings' => array_values(array_unique($this->warnings)),
     ];
+  }
+
+  /**
+   * The paragraphs of a showcase page: one layout per section.
+   */
+  private function sectionSpecs(string $bundle, array $sections): array {
+    // A layout without a text of its own (media, a slider) cannot say which
+    // value it shows: a short text layout before it does.
+    $labelled = !$this->namesItself($bundle) && isset($this->bundleInfo->getBundleInfo('paragraph')[self::LABEL_BUNDLE]) && $bundle !== self::LABEL_BUNDLE;
+    $paragraphs = [];
+    foreach ($sections as $index => $section) {
+      if ($labelled) {
+        $paragraphs[] = ['sequence' => count($paragraphs)] + $this->labelSpec($section['label']);
+      }
+      $spec = $this->paragraphSpec($bundle, $section['label'], $section['options'], 0, $index, $section['items'] ?? NULL, $section['fields'] ?? []);
+      $spec['attributes'] = ($section['attributes'] ?? []) + $spec['attributes'];
+      $paragraphs[] = ['sequence' => count($paragraphs)] + $spec;
+    }
+    return $paragraphs;
   }
 
   /**

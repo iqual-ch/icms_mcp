@@ -34,6 +34,11 @@ final class IcmsCatalogBuilder {
   private ?array $descriptionCache = NULL;
 
   /**
+   * The options of each ICMS layout, from the packaged list.
+   */
+  private ?array $icmsOptionsCache = NULL;
+
+  /**
    * The decoded blökkli schema file; FALSE = looked for and not readable.
    */
   private array|false|null $schemaCache = NULL;
@@ -1029,6 +1034,76 @@ final class IcmsCatalogBuilder {
    */
   public function optionDefinitionsForBundle(string $bundle): ?array {
     return $this->schemaOptions($bundle);
+  }
+
+  /**
+   * A layout's option definitions, those of ICMS apart from the project's.
+   *
+   * @return array{icms: array, project: array, icmsLook: array<string, string>}
+   *   `icmsLook` holds the values of project options that show the layout as
+   *   ICMS ships it, as blökkli stores them.
+   */
+  public function optionDefinitionsByOrigin(string $bundle): array {
+    $this->icmsOptionsCache ??= $this->resource('icms-options.yml')['layouts'] ?? [];
+    $split = self::splitByOrigin($this->schemaOptions($bundle) ?? [], $this->icmsOptionsCache[$bundle] ?? NULL);
+    $split['icmsLook'] = self::icmsLook($split['project'], $this->options(), $bundle);
+    return $split;
+  }
+
+  /**
+   * Split option definitions into those of ICMS and those a project added.
+   *
+   * A value the project added to an option of ICMS makes that option show up
+   * on both sides, each with its own values.
+   *
+   * @param array $definitions
+   *   The definitions, as definitionsFromSchema() returns them.
+   * @param array<string, string[]>|null $icms
+   *   The values ICMS ships per option, an empty list for an option without a
+   *   list of values; NULL for a layout ICMS does not ship.
+   *
+   * @return array{icms: array, project: array}
+   *   The definitions of each side. All are on the ICMS side without a list to
+   *   compare with.
+   */
+  public static function splitByOrigin(array $definitions, ?array $icms): array {
+    $split = ['icms' => [], 'project' => []];
+    foreach ($definitions as $name => $definition) {
+      if ($icms === NULL) {
+        $split['icms'][$name] = $definition;
+        continue;
+      }
+      if (!array_key_exists($name, $icms)) {
+        $split['project'][$name] = $definition;
+        continue;
+      }
+      $shipped = array_map(strval(...), $icms[$name] ?: []);
+      $values = $definition['values'] ?? [];
+      $added = $shipped === [] ? [] : array_values(array_filter($values, static fn (mixed $value): bool => !in_array(self::optionValueKey($value), $shipped, TRUE)));
+      $split['icms'][$name] = ['values' => array_values(array_diff($values, $added))] + $definition;
+      if ($added !== []) {
+        $split['project'][$name] = ['values' => $added] + $definition;
+      }
+    }
+    return $split;
+  }
+
+  /**
+   * The declared `icmsValue` of project options a bundle has.
+   *
+   * A project option may default to a look of the project. `icmsValue` in
+   * `icms_mcp.catalog_options` (option-wide, or for one bundle) names the value
+   * that shows the layout as ICMS ships it.
+   */
+  public static function icmsLook(array $definitions, array $options, string $bundle): array {
+    $look = [];
+    foreach ($definitions as $name => $definition) {
+      $value = $options[$name]['bundles'][$bundle]['icmsValue'] ?? $options[$name]['icmsValue'] ?? NULL;
+      if ($value !== NULL && in_array(self::optionValueKey($value), array_map(self::optionValueKey(...), $definition['values'] ?? []), TRUE)) {
+        $look[(string) $name] = is_bool($value) ? ($value ? '1' : '0') : (string) $value;
+      }
+    }
+    return $look;
   }
 
   private function schemaOptions(string $bundle): ?array {
