@@ -880,6 +880,7 @@ final class IcmsCatalogBuilder {
    *   - { bundle: '*', field: field_icms_title_style, value: heading-1 }
    *   - { bundle: icms_layout_teasers, option: teaserVariant, value: text, node_type: icms_product, when: no-picture }
    *   - { bundle: icms_layout_cards, option: cardVariant, value: fact, text_longer_than: 130 }
+   *   - { bundle: project_layout_listing, field: field_project_list, value: 'Related news', source_block: ['view:news:related'] }
    * @endcode
    *
    * `bundle: '*'` applies to every bundle that has the option or field. An
@@ -890,10 +891,13 @@ final class IcmsCatalogBuilder {
    * `text_longer_than` limits it to components where a paragraph of an
    * item's text is longer than that many characters (a theme that cuts item
    * text after a few lines); a limit that is not a positive whole number
-   * drops the entry. A later entry for the same bundle, name, node type and
-   * conditions replaces an earlier one.
+   * drops the entry. `source_block` (one name or a list) limits it to
+   * components whose source section places one of these blocks:
+   * `block:<block id>`, `view:<view id>` or `view:<view id>:<display id>`;
+   * a name of another form drops the entry. A later entry for the same
+   * bundle, name, node type and conditions replaces an earlier one.
    *
-   * @return array<int, array{bundle: string, option?: string, field?: string, value: mixed, nodeType?: string, when?: string, textLongerThan?: int}>
+   * @return array<int, array{bundle: string, option?: string, field?: string, value: mixed, nodeType?: string, when?: string, textLongerThan?: int, sourceBlock?: string[]}>
    */
   public static function enforcedFromConfig(mixed $declared): array {
     $enforced = [];
@@ -919,6 +923,10 @@ final class IcmsCatalogBuilder {
       else {
         $longer_than = 0;
       }
+      $source_block = self::sourceBlockNames($item['source_block'] ?? NULL);
+      if ($source_block === NULL) {
+        continue;
+      }
       $kind = $option !== '' ? 'option' : 'field';
       $name = $option !== '' ? $option : $field;
       $entry = ['bundle' => $bundle, $kind => $name, 'value' => $item['value']];
@@ -931,10 +939,47 @@ final class IcmsCatalogBuilder {
       if ($longer_than > 0) {
         $entry['textLongerThan'] = $longer_than;
       }
-      $enforced["$bundle|$kind|$name|$node_type|$when|$longer_than"] = $entry;
+      if ($source_block) {
+        $entry['sourceBlock'] = $source_block;
+      }
+      $blocks = implode(',', $source_block);
+      $enforced["$bundle|$kind|$name|$node_type|$when|$longer_than|$blocks"] = $entry;
     }
     ksort($enforced);
     return array_values($enforced);
+  }
+
+  /**
+   * The source blocks an enforced entry is limited to, lowercased and sorted.
+   *
+   * @return string[]|null
+   *   An empty list without a limit; NULL when a name is neither
+   *   `block:<id>` nor `view:<id>[:<display>]`.
+   */
+  protected static function sourceBlockNames(mixed $declared): ?array {
+    if ($declared === NULL || $declared === '' || $declared === []) {
+      return [];
+    }
+    $items = is_string($declared) ? [$declared] : (is_array($declared) ? $declared : NULL);
+    if ($items === NULL) {
+      return NULL;
+    }
+    $names = [];
+    foreach ($items as $item) {
+      $name = mb_strtolower(trim(is_scalar($item) ? (string) $item : ''));
+      if ($name === '') {
+        continue;
+      }
+      if (!preg_match('/^(block:[a-z0-9_]+|view:[a-z0-9_]+(:[a-z0-9_]+)?)$/', $name)) {
+        return NULL;
+      }
+      $names[$name] = $name;
+    }
+    if (!$names) {
+      return NULL;
+    }
+    ksort($names);
+    return array_values($names);
   }
 
   /**

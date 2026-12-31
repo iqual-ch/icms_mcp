@@ -55,6 +55,11 @@ icms_mcp.catalog_options:
           text_longer_than:
             type: integer
             label: 'Only when a paragraph of an item text is longer than this many characters; empty = always'
+          source_block:
+            type: sequence
+            label: 'Only when the source section places one of these blocks: block:<block id>, view:<view id> or view:<view id>:<display id>; empty = always'
+            sequence:
+              type: string
     textClasses:
       type: sequence
       label: 'Source text classes the project writes as other markup'
