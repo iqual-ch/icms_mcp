@@ -86,4 +86,24 @@ final class IcmsCatalogBuilderEnforcedTest extends UnitTestCase {
     ]));
   }
 
+  /**
+   * @covers ::enforcedFromConfig
+   * @covers ::sourceBlockNames
+   */
+  public function testAnEntryCanBeLimitedToSourceBlocks(): void {
+    self::assertSame([
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'any'],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'teaser', 'sourceBlock' => ['block:news_teaser']],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'related', 'sourceBlock' => ['view:events', 'view:news:related']],
+    ], IcmsCatalogBuilder::enforcedFromConfig([
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'related', 'source_block' => [' View:News:Related ', 'view:events', 'view:events']],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'teaser', 'source_block' => 'block:news_teaser'],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'any', 'source_block' => []],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'bad', 'source_block' => 'news'],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'bad', 'source_block' => ['view:news', 'news']],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'bad', 'source_block' => ['']],
+      ['bundle' => 'x', 'field' => 'list', 'value' => 'bad', 'source_block' => TRUE],
+    ]));
+  }
+
 }

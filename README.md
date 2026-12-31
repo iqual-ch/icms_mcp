@@ -248,6 +248,18 @@ text after a few lines:
   - { bundle: icms_layout_cards, option: cardVariant, value: fact, text_longer_than: 130 }
 ```
 
+`source_block` limits an entry to components whose source section places one of
+the named blocks: `block:<block id>`, `view:<view id>` or
+`view:<view id>:<display id>`, one name or a list. Use it where one component
+stands for several source listings and a field says which one:
+
+```yaml
+  - { bundle: project_layout_listing, field: field_project_list, value: 'Related news', source_block: ['view:news:related'] }
+  - { bundle: project_layout_listing, field: field_project_list, value: 'All news', source_block: ['view:news:overview'] }
+```
+
+A name of another form drops the entry.
+
 ### Text classes: how the source's text styles are written
 
 A source text style (a lead paragraph, small print) arrives as a class the
